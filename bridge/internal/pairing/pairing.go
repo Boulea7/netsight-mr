@@ -1,0 +1,362 @@
+package pairing
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+var (
+	// ErrInvalidCode is returned when a pairing code does not match.
+	ErrInvalidCode = errors.New("invalid pairing code")
+	// ErrCodeExpired is returned when the ephemeral pairing code has expired.
+	ErrCodeExpired = errors.New("pairing code expired")
+	// ErrRateLimited is returned after too many failed pairing attempts.
+	ErrRateLimited = errors.New("too many failed pairing attempts")
+)
+
+// DefaultScopes lists the scopes granted to paired NetSight MR clients.
+var DefaultScopes = []string{
+	"telemetry:read",
+	"stream:read",
+	"actions:execute",
+}
+
+// Session represents an authenticated client session bound to a scoped Bearer token.
+type Session struct {
+	ID         string    `json:"session_id"`
+	Token      string    `json:"token"`
+	ClientName string    `json:"client_name"`
+	Platform   string    `json:"platform"`
+	Scopes     []string  `json:"scopes"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// ConfirmChallenge is a single-use secondary confirmation token for Tier-3 actions.
+type ConfirmChallenge struct {
+	Token     string    `json:"confirm_token"`
+	SessionID string    `json:"-"`
+	DeviceID  string    `json:"device_id"`
+	ActionID  string    `json:"action_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+	HoldMS    int       `json:"hold_ms"`
+}
+
+// Options configures the Pairing Manager.
+type Options struct {
+	FixedCode      string
+	CodeTTL        time.Duration
+	SessionTTL     time.Duration
+	ConfirmTTL     time.Duration
+	MaxFailedTries int
+	FailWindow     time.Duration
+	Now            func() time.Time
+}
+
+// Manager issues ephemeral 6-digit pairing codes, scoped Bearer tokens, and Tier-3 confirm tokens.
+type Manager struct {
+	mu             sync.Mutex
+	now            func() time.Time
+	code           string
+	fixedCode      bool
+	codeExpiresAt  time.Time
+	codeTTL        time.Duration
+	sessionTTL     time.Duration
+	confirmTTL     time.Duration
+	maxFailedTries int
+	failWindow     time.Duration
+	failedAttempts []time.Time
+	sessions       map[string]*Session
+	confirms       map[string]*ConfirmChallenge
+}
+
+// NewManager creates a Pairing Manager with a fresh cryptographic 6-digit code unless FixedCode is set.
+func NewManager(opts Options) (*Manager, error) {
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	if opts.CodeTTL <= 0 {
+		opts.CodeTTL = 10 * time.Minute
+	}
+	if opts.SessionTTL <= 0 {
+		opts.SessionTTL = 8 * time.Hour
+	}
+	if opts.ConfirmTTL <= 0 {
+		opts.ConfirmTTL = 30 * time.Second
+	}
+	if opts.MaxFailedTries <= 0 {
+		opts.MaxFailedTries = 12
+	}
+	if opts.FailWindow <= 0 {
+		opts.FailWindow = time.Minute
+	}
+
+	m := &Manager{
+		now:            nowFn,
+		codeTTL:        opts.CodeTTL,
+		sessionTTL:     opts.SessionTTL,
+		confirmTTL:     opts.ConfirmTTL,
+		maxFailedTries: opts.MaxFailedTries,
+		failWindow:     opts.FailWindow,
+		sessions:       make(map[string]*Session),
+		confirms:       make(map[string]*ConfirmChallenge),
+	}
+
+	if opts.FixedCode != "" {
+		if !isSixDigits(opts.FixedCode) {
+			return nil, fmt.Errorf("pairing code must be exactly 6 digits")
+		}
+		m.code = opts.FixedCode
+		m.fixedCode = true
+		m.codeExpiresAt = nowFn().Add(m.codeTTL)
+	} else {
+		code, err := generateSixDigitCode()
+		if err != nil {
+			return nil, err
+		}
+		m.code = code
+		m.codeExpiresAt = nowFn().Add(m.codeTTL)
+	}
+	return m, nil
+}
+
+// CurrentCode returns the active 6-digit pairing code and its expiration timestamp.
+func (m *Manager) CurrentCode() (string, time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.code, m.codeExpiresAt
+}
+
+// RotateCode generates a fresh ephemeral 6-digit code and resets its TTL.
+func (m *Manager) RotateCode() (string, time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	code, err := generateSixDigitCode()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	m.code = code
+	m.fixedCode = false
+	m.codeExpiresAt = m.now().Add(m.codeTTL)
+	return m.code, m.codeExpiresAt, nil
+}
+
+// Claim verifies a 6-digit pairing code and returns a newly minted scoped Bearer session.
+func (m *Manager) Claim(code, clientName, platform string) (*Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := m.now()
+	m.pruneFailuresLocked(now)
+	if len(m.failedAttempts) >= m.maxFailedTries {
+		return nil, ErrRateLimited
+	}
+
+	if !m.fixedCode && now.After(m.codeExpiresAt) {
+		return nil, ErrCodeExpired
+	}
+	if m.fixedCode && now.After(m.codeExpiresAt) {
+		return nil, ErrCodeExpired
+	}
+
+	trimmed := strings.TrimSpace(code)
+	if len(trimmed) != len(m.code) || subtle.ConstantTimeCompare([]byte(trimmed), []byte(m.code)) != 1 {
+		m.failedAttempts = append(m.failedAttempts, now)
+		return nil, ErrInvalidCode
+	}
+
+	tok, err := randomToken("nsb_", 32)
+	if err != nil {
+		return nil, err
+	}
+	sessID, err := randomToken("sess_", 12)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(clientName) == "" {
+		clientName = "netsight-client"
+	}
+	if strings.TrimSpace(platform) == "" {
+		platform = "unknown"
+	}
+	scopes := make([]string, len(DefaultScopes))
+	copy(scopes, DefaultScopes)
+
+	sess := &Session{
+		ID:         sessID,
+		Token:      tok,
+		ClientName: clientName,
+		Platform:   platform,
+		Scopes:     scopes,
+		CreatedAt:  now,
+		ExpiresAt:  now.Add(m.sessionTTL),
+	}
+	m.sessions[tok] = sess
+	return sess, nil
+}
+
+// ValidateToken verifies a Bearer token and returns its active Session.
+func (m *Manager) ValidateToken(token string) (*Session, bool) {
+	if token == "" {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess, ok := m.sessions[token]
+	if !ok {
+		return nil, false
+	}
+	if m.now().After(sess.ExpiresAt) {
+		delete(m.sessions, token)
+		return nil, false
+	}
+	return sess, true
+}
+
+// HasScope reports whether the session grants the named scope.
+func (s *Session) HasScope(scope string) bool {
+	if s == nil {
+		return false
+	}
+	for _, sc := range s.Scopes {
+		if sc == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// RevokeToken invalidates an active session token.
+func (m *Manager) RevokeToken(token string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.sessions, token)
+}
+
+// IssueConfirmToken creates a single-use short-lived Tier-3 confirmation token bound to session+device+action.
+func (m *Manager) IssueConfirmToken(sessionID, deviceID, actionID string) (*ConfirmChallenge, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := m.now()
+	m.pruneConfirmsLocked(now)
+
+	tok, err := randomToken("cfm_", 18)
+	if err != nil {
+		return nil, err
+	}
+	ch := &ConfirmChallenge{
+		Token:     tok,
+		SessionID: sessionID,
+		DeviceID:  deviceID,
+		ActionID:  actionID,
+		ExpiresAt: now.Add(m.confirmTTL),
+		HoldMS:    1200,
+	}
+	m.confirms[tok] = ch
+	return ch, nil
+}
+
+// ValidateConfirmToken checks whether a confirmation token is valid without consuming it.
+func (m *Manager) ValidateConfirmToken(token, sessionID, deviceID, actionID string) bool {
+	if token == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.matchConfirmLocked(token, sessionID, deviceID, actionID)
+}
+
+// ConsumeConfirmToken verifies and permanently consumes a single-use Tier-3 confirmation token.
+func (m *Manager) ConsumeConfirmToken(token, sessionID, deviceID, actionID string) bool {
+	if token == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.matchConfirmLocked(token, sessionID, deviceID, actionID) {
+		return false
+	}
+	delete(m.confirms, token)
+	return true
+}
+
+func (m *Manager) matchConfirmLocked(token, sessionID, deviceID, actionID string) bool {
+	ch, ok := m.confirms[token]
+	if !ok {
+		return false
+	}
+	if m.now().After(ch.ExpiresAt) {
+		delete(m.confirms, token)
+		return false
+	}
+	return ch.SessionID == sessionID && ch.DeviceID == deviceID && ch.ActionID == actionID
+}
+
+func (m *Manager) pruneFailuresLocked(now time.Time) {
+	cutoff := now.Add(-m.failWindow)
+	kept := m.failedAttempts[:0]
+	for _, ts := range m.failedAttempts {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	m.failedAttempts = kept
+}
+
+func (m *Manager) pruneConfirmsLocked(now time.Time) {
+	for tok, ch := range m.confirms {
+		if now.After(ch.ExpiresAt) {
+			delete(m.confirms, tok)
+		}
+	}
+}
+
+// ExtractToken retrieves a Bearer session token from Authorization header or ?token= query parameter.
+func ExtractToken(r *http.Request) string {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
+		return q
+	}
+	return ""
+}
+
+func generateSixDigitCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", fmt.Errorf("generate pairing code: %w", err)
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+func randomToken(prefix string, numBytes int) (string, error) {
+	buf := make([]byte, numBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate token: %w", err)
+	}
+	return prefix + base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func isSixDigits(s string) bool {
+	if len(s) != 6 {
+		return false
+	}
+	for i := 0; i < 6; i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}

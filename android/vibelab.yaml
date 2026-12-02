@@ -1,0 +1,39 @@
+schema_version: 1
+platform: android_spatial
+app:
+  name: "NetSight MR"
+  package_name: "dev.netsight.mr"
+  version_name: "0.1.0"
+  version_code: 1
+  summary: "Open-source Mixed Reality Device Profiler, Optics HUD, Live Screen Feed & Signal Action Deck for PICO Space Pro."
+  category: "Utilities"
+  license: "MIT"
+  tags:
+    - "mixed-reality"
+    - "spatial-compose"
+    - "pico-os-6"
+    - "cyber-optics"
+    - "device-profiler"
+build:
+  working_dir: "."
+  command: "./gradlew assembleRelease"
+  apk_path: "app/build/outputs/apk/release/app-release.apk"
+  abi:
+    - "arm64-v8a"
+  min_sdk: 32
+  compile_sdk: 35
+  target_sdk: 35
+  page_size_kb: 16
+spatial:
+  sdk: "com.pico.spatial:bom:6.3.4"
+  containers:
+    - id: "NetSightOpticsDeck"
+      form: "planar"
+    - id: "NetSightFloatingFeed"
+      form: "volumetric"
+    - id: "NetSightMRStage"
+      form: "stage"
+      style: "mixed"
+  icon_spec: "PXRC-Package-R1001"
+  experimental_api: true
+  zero_backend_demo: true

@@ -1,0 +1,1484 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  color: var(--ns-text-primary);
+  background: transparent;
+  --xr-background-material: transparent;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+.netsight-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  background: var(--ns-stage-bg);
+  --xr-background-material: transparent;
+  overflow: hidden;
+  transition: background 280ms ease;
+}
+
+/* Cloud Crystal translucent HUD material */
+.glass-hud {
+  background: var(--ns-glass-bg);
+  border: 1px solid var(--ns-glass-border);
+  box-shadow: var(--ns-glass-shadow);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  --xr-background-material: translucent;
+  --xr-back: 32;
+}
+
+/* ============================================================================
+   1. Collapsed Leading Vertical Spatial Rail (<= 3 views, >= 60px targets)
+   ============================================================================ */
+.spatial-rail {
+  position: fixed;
+  left: 20px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-gap-min);
+  padding: 14px 10px;
+  border-radius: 30px;
+  --xr-back: 44;
+}
+
+.rail-brand {
+  width: 48px;
+  height: 40px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--ns-cyan-soft);
+  border: 1px solid var(--ns-glass-border);
+}
+
+.brand-mark {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ns-cyan);
+}
+
+.rail-group,
+.rail-utilities {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-gap-min);
+}
+
+.rail-divider {
+  width: 36px;
+  height: 1px;
+  background: var(--ns-glass-border);
+}
+
+.rail-btn {
+  position: relative;
+  min-width: var(--sp-hit-min);
+  min-height: var(--sp-hit-min);
+  padding: 8px 6px;
+  border-radius: 18px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ns-text-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: transform 160ms ease, background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.rail-btn:hover,
+.rail-btn:focus-visible {
+  background: var(--ns-surface-hover);
+  color: var(--ns-text-primary);
+  outline: none;
+}
+
+.rail-btn.is-active {
+  background: var(--ns-cyan-soft);
+  border-color: var(--ns-cyan);
+  color: var(--ns-cyan);
+  box-shadow: 0 0 20px rgba(54, 229, 255, 0.22);
+}
+
+.rail-btn.is-active-subtle {
+  background: var(--ns-amber-soft);
+  border-color: var(--ns-amber);
+  color: var(--ns-amber);
+}
+
+.rail-label {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.rail-count {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: var(--sp-radius-pill);
+  background: var(--ns-amber);
+  color: rgba(12, 18, 28, 0.96);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.rail-link-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.rail-link-dot.is-live {
+  background: var(--ns-emerald);
+  box-shadow: 0 0 8px var(--ns-emerald);
+}
+
+.rail-link-dot.is-sim {
+  background: var(--ns-cyan);
+}
+
+/* ============================================================================
+   2. Main Spatial Stage & Simulated 3D MR Studio Room
+   ============================================================================ */
+.spatial-main-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding-left: 104px;
+  padding-right: 24px;
+  padding-top: 20px;
+  padding-bottom: 92px;
+}
+
+.spatial-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--sp-radius-outer);
+  overflow: hidden;
+  border: 1px solid rgba(54, 229, 255, 0.14);
+  transition: filter 420ms ease;
+}
+
+.spatial-stage.room-dimmed .spatial-room-backdrop {
+  filter: brightness(0.68) saturate(0.85);
+}
+
+.spatial-room-backdrop {
+  position: absolute;
+  inset: -14px;
+  pointer-events: none;
+  transition: transform 240ms ease-out, filter 420ms ease;
+}
+
+.room-wireframe-svg {
+  width: 100%;
+  height: 100%;
+}
+
+.room-line {
+  stroke: var(--ns-room-line);
+  stroke-width: 1.25;
+}
+
+.room-desk-line {
+  stroke: var(--ns-room-line);
+  stroke-width: 1.5;
+}
+
+.room-ring {
+  stroke: var(--ns-room-ring);
+  stroke-width: 1.2;
+  stroke-dasharray: 6 8;
+}
+
+.room-ring-inner {
+  stroke: var(--ns-room-line);
+  stroke-width: 1;
+}
+
+.room-fixture-light {
+  fill: var(--ns-cyan);
+  opacity: 0.72;
+  filter: drop-shadow(0 0 18px var(--ns-cyan));
+  transition: fill 360ms ease, opacity 360ms ease;
+}
+
+.room-fixture-light.is-dimmed {
+  fill: var(--ns-amber);
+  opacity: 0.34;
+  filter: drop-shadow(0 0 8px var(--ns-amber));
+}
+
+.xr-reality-anchor {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 6;
+  pointer-events: none;
+}
+
+/* ============================================================================
+   3. Live Animated Glowing Bézier Data Tether
+   ============================================================================ */
+.bezier-tether-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.tether-signal-packets {
+  animation: tetherFlow 1.35s linear infinite;
+}
+
+.tether-signal-packets.is-fast {
+  animation-duration: 0.95s;
+}
+
+.bezier-tether-layer.is-pulsing .tether-signal-packets {
+  animation-duration: 0.42s;
+}
+
+@keyframes tetherFlow {
+  from {
+    stroke-dashoffset: 76;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ============================================================================
+   4. Gaze-Lockable Physical Spatial Devices & Animated Optics Brackets
+   ============================================================================ */
+.spatial-devices-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+}
+
+.device-anchor-wrap {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.spatial-device-node {
+  position: relative;
+  min-width: 176px;
+  min-height: 112px;
+  padding: 14px 16px;
+  border-radius: 20px;
+  border: 1px solid var(--ns-glass-border);
+  background: var(--ns-glass-bg);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: var(--ns-glass-shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  overflow: hidden;
+  --xr-background-material: translucent;
+  --xr-back: 26;
+  transition: transform 200ms ease, border-color 200ms ease, box-shadow 220ms ease;
+}
+
+.spatial-device-node:hover,
+.spatial-device-node:focus-visible {
+  transform: translateY(-2px) scale(1.03);
+  border-color: var(--ns-cyan);
+  outline: none;
+}
+
+.spatial-device-node.is-acquiring {
+  border-color: var(--ns-cyan);
+  box-shadow: 0 0 28px rgba(54, 229, 255, 0.34);
+}
+
+.spatial-device-node.is-locked {
+  border-color: var(--ns-amber);
+  box-shadow: 0 0 36px rgba(255, 174, 43, 0.32), 0 0 18px rgba(54, 229, 255, 0.28);
+  transform: scale(1.05);
+  --xr-back: 42;
+}
+
+.spatial-device-node.status-isolated {
+  border-color: var(--ns-danger);
+  box-shadow: 0 0 30px rgba(255, 75, 110, 0.3);
+}
+
+.optics-brackets-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.dwell-ring-svg {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 60px;
+  height: 60px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.bracket-corners path {
+  fill: none;
+  stroke: var(--ns-cyan);
+  stroke-width: 2.5;
+  stroke-linecap: square;
+  opacity: 0.48;
+  transition: opacity 180ms ease, stroke 180ms ease, stroke-width 180ms ease;
+}
+
+.spatial-device-node.is-acquiring .bracket-corners path {
+  opacity: 0.94;
+  stroke: var(--ns-cyan);
+  stroke-width: 3;
+}
+
+.spatial-device-node.is-locked .bracket-corners path {
+  opacity: 1;
+  stroke: var(--ns-amber);
+  stroke-width: 3.4;
+}
+
+.spatial-device-node.status-isolated .bracket-corners path {
+  stroke: var(--ns-danger);
+}
+
+.dwell-ring {
+  fill: none;
+  stroke: var(--ns-cyan);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 60ms linear;
+}
+
+.spatial-device-node.is-locked .dwell-ring {
+  stroke: var(--ns-amber);
+  opacity: 0.65;
+}
+
+.node-scanline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 18px;
+  background: linear-gradient(180deg, rgba(54, 229, 255, 0) 0%, rgba(54, 229, 255, 0.34) 100%);
+  pointer-events: none;
+  animation: nodeScanSweep 1.8s ease-in-out infinite;
+}
+
+@keyframes nodeScanSweep {
+  0% {
+    top: -18px;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    top: 100%;
+    opacity: 0;
+  }
+}
+
+.device-core-glyph {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--ns-cyan-soft);
+  color: var(--ns-cyan);
+  display: grid;
+  place-items: center;
+}
+
+.spatial-device-node.is-locked .device-core-glyph {
+  background: var(--ns-amber-soft);
+  color: var(--ns-amber);
+}
+
+.spatial-device-node.status-isolated .device-core-glyph {
+  background: var(--ns-danger-soft);
+  color: var(--ns-danger);
+}
+
+.device-plate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.device-plate-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.device-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ns-emerald);
+}
+
+.device-dot.status-dimmed {
+  background: var(--ns-amber);
+}
+
+.device-dot.status-isolated {
+  background: var(--ns-danger);
+}
+
+.device-name {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.device-plate-meta {
+  display: flex;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ns-text-secondary);
+}
+
+.open-deck-pill {
+  min-height: var(--sp-hit-min);
+  padding: 0 22px;
+  border-radius: var(--sp-radius-pill);
+  border: 1px solid var(--ns-amber);
+  color: var(--ns-text-primary);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ============================================================================
+   5. Floating Live Device Screen Feed (beside locked device)
+   ============================================================================ */
+.live-device-feed {
+  position: absolute;
+  z-index: 18;
+  width: 326px;
+  padding: 12px 14px;
+  border-radius: var(--sp-radius-outer);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  --xr-back: 42;
+}
+
+.live-device-feed.feed-pos-mid-left {
+  left: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.feed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.feed-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.feed-icon-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--ns-cyan-soft);
+  color: var(--ns-cyan);
+  display: grid;
+  place-items: center;
+}
+
+.feed-title {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.feed-subtitle {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--ns-text-secondary);
+  margin-top: 2px;
+}
+
+.status-chip {
+  padding: 4px 10px;
+  border-radius: var(--sp-radius-pill);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.status-chip.status-online {
+  background: var(--ns-emerald-soft);
+  color: var(--ns-emerald);
+}
+
+.status-chip.status-dimmed {
+  background: var(--ns-amber-soft);
+  color: var(--ns-amber);
+}
+
+.status-chip.status-isolated,
+.status-chip.status-alert {
+  background: var(--ns-danger-soft);
+  color: var(--ns-danger);
+}
+
+.feed-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--sp-radius-inner);
+  overflow: hidden;
+  border: 1px solid var(--ns-glass-border);
+  background: rgba(7, 15, 24, 0.85);
+}
+
+.feed-canvas,
+.feed-mjpeg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.feed-fallback-tag {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(10, 18, 28, 0.8);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--ns-amber);
+}
+
+.feed-metrics-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.metric-pill {
+  flex: 1;
+  min-width: 82px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--ns-surface-tile);
+  border: 1px solid rgba(54, 229, 255, 0.14);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--ns-text-primary);
+}
+
+.feed-action-echo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--ns-cyan-soft);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--ns-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.echo-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ns-amber);
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+   6. Tiered Signal Action Deck + Segmented RAM Gauge + Cooldown & Hold Rings
+   ============================================================================ */
+.signal-action-deck {
+  position: absolute;
+  right: 16px;
+  top: 14px;
+  bottom: 14px;
+  z-index: 20;
+  width: 422px;
+  max-width: calc(100% - 32px);
+  padding: 14px 16px;
+  border-radius: var(--sp-radius-outer);
+  background: var(--ns-glass-bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  --xr-back: 50;
+}
+
+.deck-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.deck-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ns-cyan);
+}
+
+.deck-title {
+  margin: 1px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.deck-close-btn {
+  min-width: var(--sp-hit-min);
+  min-height: var(--sp-hit-min);
+  border-radius: 16px;
+  border: 1px solid var(--ns-glass-border);
+  background: var(--ns-surface-tile);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.deck-close-btn:hover,
+.deck-close-btn:focus-visible {
+  background: var(--ns-surface-hover);
+  border-color: var(--ns-cyan);
+  outline: none;
+}
+
+/* Segmented 12-Cell Tactical RAM Budget Gauge */
+.ram-gauge-card {
+  padding: 10px 12px;
+  border-radius: var(--sp-radius-inner);
+  background: var(--ns-surface-tile);
+  border: 1px solid var(--ns-glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ram-gauge-top,
+.ram-gauge-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ram-gauge-label {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--ns-text-secondary);
+}
+
+.ram-gauge-value {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ns-amber);
+}
+
+.ram-cells-track {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 5px;
+  height: 18px;
+}
+
+.ram-cell {
+  position: relative;
+  border-radius: 4px;
+  background: rgba(120, 155, 185, 0.16);
+  border: 1px solid rgba(54, 229, 255, 0.22);
+  overflow: hidden;
+}
+
+.ram-cell-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: bottom center;
+  background: linear-gradient(180deg, var(--ns-cyan) 0%, var(--ns-amber) 100%);
+  transition: transform 110ms linear, background 150ms ease;
+}
+
+.ram-cell.state-recharging .ram-cell-fill {
+  background: var(--ns-cyan);
+  opacity: 0.72;
+}
+
+.ram-cell.state-preview-spend {
+  border-color: var(--ns-amber);
+}
+
+.ram-cell.state-preview-spend .ram-cell-fill {
+  background: var(--ns-amber);
+  box-shadow: 0 0 10px var(--ns-amber);
+}
+
+.ram-cell.state-preview-insufficient {
+  border-color: var(--ns-danger);
+}
+
+.ram-cell.state-preview-insufficient .ram-cell-fill {
+  background: var(--ns-danger);
+}
+
+.ram-gauge-meta {
+  font-size: 14px;
+  color: var(--ns-text-muted);
+}
+
+/* Tier groups & >=60px hit targets with >=16px gaps and >=24px Tier-3 destructive gap */
+.deck-tiers-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 2px;
+}
+
+.tier-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tier-3-destructive-zone {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(255, 75, 110, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tier-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tier-badge {
+  padding: 2px 9px;
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tier-badge.tier-1 {
+  background: var(--ns-cyan-soft);
+  color: var(--ns-cyan);
+}
+
+.tier-badge.tier-2 {
+  background: var(--ns-amber-soft);
+  color: var(--ns-amber);
+}
+
+.tier-badge.tier-3 {
+  background: var(--ns-danger-soft);
+  color: var(--ns-danger);
+}
+
+.tier-hint {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--ns-text-muted);
+}
+
+.tier-actions-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-gap-min);
+}
+
+.signal-action-btn {
+  position: relative;
+  width: 100%;
+  min-height: 66px;
+  padding: 9px 12px;
+  border-radius: var(--sp-radius-inner);
+  border: 1px solid var(--ns-glass-border);
+  background: var(--ns-surface-tile);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+}
+
+.tier-actions-list .signal-action-btn {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  min-height: 70px;
+  padding: 9px 11px;
+  gap: 4px;
+}
+
+.action-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.action-tile-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.tier-actions-list .action-label {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.signal-action-btn:hover:not(:disabled),
+.signal-action-btn:focus-visible:not(:disabled) {
+  background: var(--ns-surface-hover);
+  border-color: var(--ns-cyan);
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.signal-action-btn.tier-2-btn:hover:not(:disabled) {
+  border-color: var(--ns-amber);
+}
+
+.signal-action-btn.tier-3-btn {
+  border-color: rgba(255, 75, 110, 0.45);
+  background: rgba(255, 75, 110, 0.08);
+  user-select: none;
+}
+
+.signal-action-btn.tier-3-btn:hover:not(:disabled),
+.signal-action-btn.tier-3-btn.is-holding {
+  border-color: var(--ns-danger);
+  background: rgba(255, 75, 110, 0.16);
+}
+
+.signal-action-btn.is-disabled {
+  opacity: 0.54;
+  cursor: not-allowed;
+}
+
+.hold-progress-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(255, 75, 110, 0.22), rgba(255, 75, 110, 0.42));
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+.action-main {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.action-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.action-label {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ns-text-primary);
+}
+
+.action-desc {
+  font-size: 14px;
+  color: var(--ns-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ram-cost-pill {
+  padding: 2px 8px;
+  border-radius: var(--sp-radius-pill);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ram-cost-pill.tier-1 {
+  background: var(--ns-cyan-soft);
+  color: var(--ns-cyan);
+}
+
+.ram-cost-pill.tier-2 {
+  background: var(--ns-amber-soft);
+  color: var(--ns-amber);
+}
+
+.ram-cost-pill.tier-3 {
+  background: var(--ns-danger-soft);
+  color: var(--ns-danger);
+}
+
+.action-right-slot {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.exec-chevron {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ns-cyan);
+}
+
+.cooldown-ring,
+.hold-ring-wrap {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+}
+
+.ring-track,
+.hold-ring-track {
+  stroke: rgba(130, 165, 195, 0.25);
+}
+
+.ring-progress {
+  stroke: var(--ns-amber);
+  stroke-linecap: round;
+}
+
+.hold-ring-progress {
+  stroke: var(--ns-danger);
+  stroke-linecap: round;
+}
+
+.cooldown-label {
+  position: absolute;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hold-ring-icon {
+  position: absolute;
+  color: var(--ns-danger);
+  display: grid;
+  place-items: center;
+}
+
+.deck-result-bar {
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deck-result-bar.is-ok {
+  background: var(--ns-emerald-soft);
+  border: 1px solid rgba(46, 230, 166, 0.35);
+  color: var(--ns-text-primary);
+}
+
+.deck-result-bar.is-error {
+  background: var(--ns-danger-soft);
+  border: 1px solid rgba(255, 75, 110, 0.4);
+  color: var(--ns-text-primary);
+}
+
+/* Scanning guidance chip */
+.scanning-hint-pill {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  padding: 10px 18px;
+  border-radius: var(--sp-radius-pill);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ns-text-secondary);
+}
+
+.scan-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ns-cyan);
+  box-shadow: 0 0 10px var(--ns-cyan);
+}
+
+/* ============================================================================
+   7. Single Compact Bottom Pill Status Bar (Zero stacked dual headers)
+   ============================================================================ */
+.bottom-status-pill {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 30;
+  min-height: 66px;
+  max-width: calc(100vw - 130px);
+  padding: 3px 6px 3px 18px;
+  border-radius: var(--sp-radius-pill);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  --xr-back: 46;
+}
+
+.pill-segment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.pill-dot.is-live {
+  background: var(--ns-emerald);
+  box-shadow: 0 0 8px var(--ns-emerald);
+}
+
+.pill-dot.is-sim {
+  background: var(--ns-cyan);
+  box-shadow: 0 0 8px var(--ns-cyan);
+}
+
+.pill-strong {
+  font-weight: 700;
+  color: var(--ns-text-primary);
+}
+
+.pill-key {
+  color: var(--ns-text-muted);
+}
+
+.pill-phase {
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-weight: 700;
+}
+
+.pill-phase.phase-scanning {
+  background: var(--ns-surface-tile);
+  color: var(--ns-text-secondary);
+}
+
+.pill-phase.phase-acquiring {
+  background: var(--ns-cyan-soft);
+  color: var(--ns-cyan);
+}
+
+.pill-phase.phase-locked,
+.pill-phase.phase-deck_open {
+  background: var(--ns-amber-soft);
+  color: var(--ns-amber);
+}
+
+.pill-target {
+  color: var(--ns-text-primary);
+  font-weight: 600;
+}
+
+.pill-metrics {
+  color: var(--ns-text-secondary);
+  gap: 12px;
+}
+
+.pill-ram {
+  color: var(--ns-cyan);
+  font-weight: 700;
+}
+
+.pill-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--ns-glass-border);
+}
+
+.pill-action-btn {
+  min-width: 76px;
+  min-height: var(--sp-hit-min);
+  padding: 0 16px;
+  border-radius: var(--sp-radius-pill);
+  border: 1px solid var(--ns-glass-border-strong);
+  background: var(--ns-amber-soft);
+  color: var(--ns-text-primary);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pill-action-btn:hover {
+  border-color: var(--ns-amber);
+}
+
+/* ============================================================================
+   8. Rail Views #2 (Signals Log) & #3 (Bridge Link)
+   ============================================================================ */
+.overlay-panel {
+  width: 100%;
+  height: 100%;
+  padding: 26px 28px;
+  border-radius: var(--sp-radius-outer);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  overflow-y: auto;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.panel-title {
+  margin: 4px 0 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.spatial-cta-btn,
+.spatial-secondary-btn {
+  min-height: var(--sp-hit-min);
+  min-width: 120px;
+  padding: 0 20px;
+  border-radius: 16px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 150ms ease, background 150ms ease, border-color 150ms ease;
+}
+
+.spatial-cta-btn {
+  border: 1px solid var(--ns-cyan);
+  background: var(--ns-cyan-soft);
+  color: var(--ns-text-primary);
+}
+
+.spatial-cta-btn:hover:not(:disabled) {
+  background: rgba(54, 229, 255, 0.26);
+  transform: translateY(-1px);
+}
+
+.spatial-secondary-btn {
+  border: 1px solid var(--ns-glass-border);
+  background: var(--ns-surface-tile);
+  color: var(--ns-text-primary);
+}
+
+.spatial-secondary-btn:hover:not(:disabled) {
+  background: var(--ns-surface-hover);
+  border-color: var(--ns-cyan);
+}
+
+.spatial-cta-btn:disabled,
+.spatial-secondary-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.telemetry-summary-grid,
+.mode-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--sp-gap-min);
+}
+
+.telemetry-tile,
+.mode-card {
+  padding: 18px 20px;
+  border-radius: var(--sp-radius-inner);
+  background: var(--ns-surface-tile);
+  border: 1px solid var(--ns-glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mode-card.is-selected {
+  border-color: var(--ns-cyan);
+}
+
+.mode-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mode-card h2 {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.mode-card p {
+  margin: 0 0 8px;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--ns-text-secondary);
+}
+
+.tile-label {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ns-text-muted);
+}
+
+.tile-value {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tile-sub {
+  font-size: 14px;
+  color: var(--ns-text-secondary);
+}
+
+.events-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-gap-min);
+}
+
+.empty-state-card {
+  padding: 28px;
+  border-radius: var(--sp-radius-inner);
+  background: var(--ns-surface-tile);
+  border: 1px dashed var(--ns-glass-border);
+  color: var(--ns-text-secondary);
+  font-size: 16px;
+}
+
+.event-row {
+  padding: 14px 18px;
+  border-radius: var(--sp-radius-inner);
+  background: var(--ns-surface-tile);
+  border: 1px solid var(--ns-glass-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.event-row-left,
+.event-row-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.event-title {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.event-device {
+  color: var(--ns-cyan);
+  font-weight: 500;
+}
+
+.event-output {
+  font-size: 14px;
+  color: var(--ns-text-secondary);
+  margin-top: 2px;
+}
+
+.event-time {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--ns-text-muted);
+}
+
+.bridge-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.field-label {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ns-text-secondary);
+}
+
+.field-row {
+  display: flex;
+  gap: var(--sp-gap-min);
+  align-items: center;
+}
+
+.spatial-input {
+  flex: 1;
+  min-height: var(--sp-hit-min);
+  padding: 0 16px;
+  border-radius: 14px;
+  border: 1px solid var(--ns-glass-border);
+  background: rgba(8, 16, 26, 0.35);
+  color: var(--ns-text-primary);
+  font-family: var(--font-mono);
+  font-size: 15px;
+}
+
+[data-theme="ctos-minimal"] .spatial-input {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.bridge-health-pill {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--ns-emerald-soft);
+  border: 1px solid rgba(46, 230, 166, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bridge-status-line {
+  font-size: 14px;
+  color: var(--ns-text-secondary);
+}
+
+.status-error {
+  color: var(--ns-danger);
+  font-weight: 600;
+}
+
+@media (max-width: 980px) {
+  .pill-hide-sm {
+    display: none;
+  }
+  .live-device-feed {
+    width: 280px;
+  }
+  .signal-action-deck {
+    width: 336px;
+  }
+}

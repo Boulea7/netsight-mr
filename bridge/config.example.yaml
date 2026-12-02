@@ -1,0 +1,235 @@
+# NetSight MR — netdeck-bridge explicit Signal Action allowlist configuration.
+# SECURITY BOUNDARY:
+#   Only actions explicitly declared in this YAML file can be executed.
+#   - Tier 1 (Recon): 2 RAM
+#   - Tier 2 (Control): 4 RAM
+#   - Tier 3 (System / Destructive): 6 RAM + mandatory secondary confirm_token
+#   Never place hardcoded secrets, tokens, or private LAN/Tailscale IPs here.
+#   Use environment variable names (e.g., auth_token_env) for optional webhook auth.
+
+server:
+  listen: ":9477"
+  cors_allow_origin: "*"
+  telemetry_interval_ms: 500
+  pair_code_ttl_sec: 600
+  session_ttl_sec: 28800
+
+mdns:
+  enabled: true
+  service_name: "NetDeck Bridge"
+  service_type: "_netsight._tcp"
+
+ram_budget:
+  max: 12
+  recharge_per_sec: 1.0
+
+devices:
+  - id: workstation-mac
+    name: "Workstation Mac"
+    kind: workstation
+    subtitle: "Primary Spatial Compute Host"
+    actions:
+      - id: extract-telemetry
+        label: "Extract Telemetry"
+        description: "Collect live CPU, RAM, GPU, and thermal sensor telemetry"
+        tier: 1
+        ram_cost: 2
+        cooldown_sec: 3
+        requires_confirm: false
+        handler: telemetry
+
+      - id: capture-snapshot
+        label: "Capture Snapshot"
+        description: "Capture a fresh tactical frame from the host display"
+        tier: 1
+        ram_cost: 2
+        cooldown_sec: 3
+        requires_confirm: false
+        handler: snapshot
+
+      - id: display-info
+        label: "Display Info"
+        description: "Read attached display resolution and brightness metadata"
+        tier: 1
+        ram_cost: 2
+        cooldown_sec: 4
+        requires_confirm: false
+        handler: display
+        args:
+          - info
+
+      - id: trigger-dim
+        label: "Trigger Dim"
+        description: "Toggle display dimming mode for low-glare MR pass-through"
+        tier: 2
+        ram_cost: 4
+        cooldown_sec: 5
+        requires_confirm: false
+        handler: display
+        args:
+          - dim
+
+      - id: ping-spacepro
+        label: "SpacePro Status"
+        description: "Query headset telemetry via allowlisted spacepro CLI hook"
+        tier: 2
+        ram_cost: 4
+        cooldown_sec: 6
+        requires_confirm: false
+        handler: spacepro
+        args:
+          - doctor
+          - --json
+
+      - id: lock-terminal
+        label: "Lock Terminal"
+        description: "Engage workstation screen lock (requires hold confirmation)"
+        tier: 3
+        ram_cost: 6
+        cooldown_sec: 15
+        requires_confirm: true
+        handler: shell
+        command: pmset
+        args:
+          - displaysleepnow
+
+  - id: console-deck
+    name: "Console Deck"
+    kind: media
+    subtitle: "Audio & Media Control Deck"
+    actions:
+      - id: inspect-media
+        label: "Inspect Media"
+        description: "Read current active audio track and playback state"
+        tier: 1
+        ram_cost: 2
+        cooldown_sec: 2
+        requires_confirm: false
+        handler: media
+        args:
+          - status
+
+      - id: media-toggle
+        label: "Toggle Playback"
+        description: "Play or pause active host media via osascript/MPRIS"
+        tier: 2
+        ram_cost: 4
+        cooldown_sec: 3
+        requires_confirm: false
+        handler: media
+        args:
+          - toggle
+
+      - id: route-audio
+        label: "Route Audio"
+        description: "Cycle output channel between Headset Spatial and Studio Monitors"
+        tier: 2
+        ram_cost: 4
+        cooldown_sec: 5
+        requires_confirm: false
+        handler: simgrid
+        args:
+          - route-audio
+
+      - id: mute-console
+        label: "Mute Console"
+        description: "Hard-mute console output (requires hold confirmation)"
+        tier: 3
+        ram_cost: 6
+        cooldown_sec: 10
+        requires_confirm: true
+        handler: media
+        args:
+          - mute
+
+  - id: room-lighting
+    name: "Room Lighting Node"
+    kind: smart_node
+    subtitle: "Ambient IoT Environment Controller"
+    actions:
+      - id: inspect-node
+        label: "Inspect Node"
+        description: "Sample room lux level, power state, and link latency"
+        tier: 1
+        ram_cost: 2
+        cooldown_sec: 3
+        requires_confirm: false
+        handler: telemetry
+
+      - id: trigger-dim
+        label: "Trigger Dim"
+        description: "Toggle ambient room lighting between 80% and 25% MR cinema dim"
+        tier: 2
+        ram_cost: 4
+        cooldown_sec: 4
+        requires_confirm: false
+        handler: webhook
+        webhook_url: "http://localhost:8123/api/webhook/netsight-dim"
+        auth_token_env: "NETSIGHT_WEBHOOK_TOKEN"
+
+      - id: toggle-light
+        label: "Toggle Power"
+        description: "Switch room ambient circuit on or off via Home Assistant / MQTT webhook"
+        tier: 2
+        ram_cost: 4
+        cooldown_sec: 4
+        requires_confirm: false
+        handler: webhook
+        webhook_url: "http://localhost:8123/api/webhook/netsight-power"
+        auth_token_env: "NETSIGHT_WEBHOOK_TOKEN"
+
+      - id: isolate-node
+        label: "Isolate Node"
+        description: "Quarantine smart node from external automation (requires hold confirmation)"
+        tier: 3
+        ram_cost: 6
+        cooldown_sec: 15
+        requires_confirm: true
+        handler: webhook
+        webhook_url: "http://localhost:8123/api/webhook/netsight-isolate"
+        auth_token_env: "NETSIGHT_WEBHOOK_TOKEN"
+
+  - id: camera-uplink
+    name: "Camera Uplink"
+    kind: camera
+    subtitle: "Live Optical Sensor Feed"
+    actions:
+      - id: capture-snapshot
+        label: "Capture Snapshot"
+        description: "Grab high-contrast JPEG still from the optical feed"
+        tier: 1
+        ram_cost: 2
+        cooldown_sec: 3
+        requires_confirm: false
+        handler: snapshot
+
+      - id: scan-feed
+        label: "Scan Feed"
+        description: "Run optical telemetry pass and refresh target overlay"
+        tier: 1
+        ram_cost: 2
+        cooldown_sec: 3
+        requires_confirm: false
+        handler: telemetry
+
+      - id: mark-frame
+        label: "Mark Frame"
+        description: "Bookmark current frame in live event log"
+        tier: 2
+        ram_cost: 4
+        cooldown_sec: 5
+        requires_confirm: false
+        handler: simgrid
+        args:
+          - mark-frame
+
+      - id: isolate-node
+        label: "Isolate Uplink"
+        description: "Suspend optical uplink feed (requires hold confirmation)"
+        tier: 3
+        ram_cost: 6
+        cooldown_sec: 15
+        requires_confirm: true
+        handler: simgrid
+        args:
+          - isolate-node

@@ -1,0 +1,47 @@
+# OS & Editor
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Secrets & local bridge config
+.env
+.env.*
+bridge/config.yaml
+*.pem
+*.key
+
+# Build outputs & binaries
+/dist/
+/build/
+/tmp/
+bridge/netdeck-bridge
+bridge/bin/
+
+# WebSpatial / Node
+web/node_modules/
+web/dist/
+web/.vite/
+web/.capture-out/
+web/playwright-report/
+web/test-results/
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Media captures (never commit demo screenshots or recordings)
+captures/
+*.webm
+*.mp4
+*.mov
+netsight-*.png
