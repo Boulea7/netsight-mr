@@ -37,4 +37,9 @@
     <string name="panel_stale">以下为上次读取的状态。</string>
     <string name="panel_reduce_transparency">减少透明度</string>
     <string name="panel_system_display">已跟随设备设置</string>
+    <string name="panel_history">最近采样</string>
+    <string name="panel_history_scope">保留本次连接最近 12 次记录，最新的在上方。</string>
+    <string name="panel_back_live">返回系统状态</string>
+    <string name="panel_received">读取时间</string>
+    <string name="panel_missed">未收到采样</string>
 </resources>

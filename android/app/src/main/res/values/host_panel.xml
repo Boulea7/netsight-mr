@@ -37,4 +37,9 @@
     <string name="panel_stale">Showing the last available readings.</string>
     <string name="panel_reduce_transparency">Reduce transparency</string>
     <string name="panel_system_display">Following device settings</string>
+    <string name="panel_history">Recent samples</string>
+    <string name="panel_history_scope">The latest 12 records from this connection, newest first.</string>
+    <string name="panel_back_live">Back to status</string>
+    <string name="panel_received">Time</string>
+    <string name="panel_missed">No sample received</string>
 </resources>

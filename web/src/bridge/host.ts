@@ -16,6 +16,13 @@ export interface ComputerReadings {
   totalGB: number | null
 }
 
+export type HostSample = { time: Date; data: ComputerReadings } | { time: Date; data: null }
+
+export function withHostSample(history: HostSample[], next: HostSample): HostSample[] {
+  if (next.data === null && history[0]?.data === null) return history
+  return [next, ...history.slice(0, 11)]
+}
+
 export class HostHttpError extends Error {
   constructor(readonly status: number) { super('Companion returned HTTP ' + status) }
 }
@@ -106,13 +113,18 @@ const percent = (value: unknown): number | null => {
 export function parseComputerReadings(value: unknown): ComputerReadings {
   if (!record(value) || !record(value.host)) throw new TypeError('Missing host readings')
   const host = value.host
+  // The released companion returned an all-zero memory total on unsupported Windows hosts.
+  const missingWindowsSensors = typeof host.os === 'string' && host.os.split('/')[0].toLowerCase() === 'windows' &&
+    host.cpu_percent === 0 && host.ram_percent === 0 && host.ram_total_gb === 0
+  const hasCpu = typeof host.cpu_available === 'boolean' ? host.cpu_available : !missingWindowsSensors
+  const hasMemory = typeof host.ram_available === 'boolean' ? host.ram_available : !missingWindowsSensors
   return {
     name: typeof host.hostname === 'string' ? host.hostname : '',
     model: typeof host.model === 'string' ? host.model : '',
     system: typeof host.os === 'string' ? host.os : '',
-    cpu: percent(host.cpu_percent), memory: percent(host.ram_percent),
+    cpu: hasCpu ? percent(host.cpu_percent) : null, memory: hasMemory ? percent(host.ram_percent) : null,
     gpu: host.gpu_available === false ? null : percent(host.gpu_percent),
-    usedGB: measured(host.ram_used_gb), totalGB: measured(host.ram_total_gb),
+    usedGB: hasMemory ? measured(host.ram_used_gb) : null, totalGB: hasMemory ? measured(host.ram_total_gb) : null,
   }
 }
 

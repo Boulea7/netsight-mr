@@ -20,7 +20,9 @@ data class ComputerReadings(
     val model: String = "",
     val os: String = "",
     @SerialName("cpu_percent") val cpu: Float? = null,
+    @SerialName("cpu_available") val cpuAvailable: Boolean? = null,
     @SerialName("ram_percent") val memory: Float? = null,
+    @SerialName("ram_available") val memoryAvailable: Boolean? = null,
     @SerialName("ram_used_gb") val memoryUsed: Float? = null,
     @SerialName("ram_total_gb") val memoryTotal: Float? = null,
     @SerialName("gpu_percent") val gpu: Float? = null,
@@ -31,7 +33,16 @@ data class ComputerReadings(
             val json = NetDeckProtocolParser.json
             val host = (json.parseToJsonElement(body) as? JsonObject)?.get("host") as? JsonObject
             require(host != null) { "Missing host readings" }
-            return json.decodeFromJsonElement(host)
+            val readings = json.decodeFromJsonElement<ComputerReadings>(host)
+            // The released companion returned an all-zero memory total on unsupported Windows hosts.
+            val missingWindowsSensors = readings.os.substringBefore('/').equals("windows", ignoreCase = true) &&
+                readings.cpu == 0f && readings.memory == 0f && readings.memoryTotal == 0f
+            val hasCpu = readings.cpuAvailable ?: !missingWindowsSensors
+            val hasMemory = readings.memoryAvailable ?: !missingWindowsSensors
+            return readings.copy(
+                cpu = readings.cpu.takeIf { hasCpu }, memory = readings.memory.takeIf { hasMemory },
+                memoryUsed = readings.memoryUsed.takeIf { hasMemory }, memoryTotal = readings.memoryTotal.takeIf { hasMemory },
+            )
         }
     }
 }

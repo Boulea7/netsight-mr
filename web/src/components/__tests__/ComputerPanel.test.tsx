@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ComputerPanel } from '../../ComputerPanel'
 import {
   computerOrigin, DEFAULT_BRIDGE_URL, HostHttpError, pairComputer,
-  parseComputerReadings, readComputer, restoreHostSession,
+  parseComputerReadings, readComputer, restoreHostSession, withHostSample, type HostSample,
 } from '../../bridge/host'
 import { saveStoredBridgeSession, STORAGE_BRIDGE_TOKEN_KEY } from '../../bridge/client'
 
@@ -43,6 +43,10 @@ describe('paired computer', () => {
     expect(screen.getByText('0%')).toBeVisible()
     expect(screen.getByText('暂无读数')).toBeVisible()
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([origin + '/api/v1/host', origin + '/api/v1/devices'])
+    fireEvent.click(screen.getByRole('button', { name: '最近采样' }))
+    expect(screen.getByRole('table', { name: '最近采样' })).toHaveTextContent('0%64%暂无读数')
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: '返回系统状态' }))
     fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
     fireEvent.click(screen.getByRole('button', { name: '更换电脑' }))
     expect(screen.getByLabelText('伴侣地址')).toHaveValue(origin)
@@ -139,5 +143,20 @@ describe('paired computer', () => {
     expect(parseComputerReadings({ host: { cpu_percent: 0, gpu_available: false, gpu_percent: 90 } }))
       .toMatchObject({ cpu: 0, memory: null, gpu: null })
     expect(() => parseComputerReadings({ devices: [] })).toThrow()
+  })
+
+  it('bounds recent records, coalesces an outage and retains the next measured zero', () => {
+    const data = parseComputerReadings(payload)
+    let history: HostSample[] = []
+    for (let i = 0; i < 15; i++) history = withHostSample(history, { time: new Date(i), data })
+    expect(history.map(entry => entry.time.getTime())).toEqual(Array.from({ length: 12 }, (_, i) => 14 - i))
+    const missed = withHostSample(history, { time: new Date(16), data: null })
+    expect(withHostSample(missed, { time: new Date(17), data: null })).toBe(missed)
+    const restored = withHostSample(missed, { time: new Date(18), data })
+    expect(restored.slice(0, 3).map(entry => entry.data?.cpu)).toEqual([0, undefined, 0])
+    expect(parseComputerReadings({ host: { os: 'windows/amd64', cpu_percent: 0, ram_percent: 0, ram_total_gb: 0 } }).cpu).toBeNull()
+    expect(parseComputerReadings({ host: { os: 'windows/amd64', cpu_percent: 0, ram_percent: 27, ram_total_gb: 12 } }).cpu).toBe(0)
+    expect(parseComputerReadings({ host: { os: 'windows/amd64', cpu_available: true, cpu_percent: 0, ram_available: false, ram_percent: 0, ram_total_gb: 0 } }))
+      .toMatchObject({ cpu: 0, memory: null, totalGB: null })
   })
 })

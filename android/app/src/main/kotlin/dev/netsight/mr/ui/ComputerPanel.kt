@@ -33,7 +33,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -55,6 +54,9 @@ import dev.netsight.mr.network.HostMonitor
 import dev.netsight.mr.network.NetDeckBridgeClient
 import dev.netsight.mr.network.SecureBridgeTokenStore
 import dev.netsight.mr.network.computerOrigin
+import dev.netsight.mr.network.HostSample
+import dev.netsight.mr.network.measuredPercent
+import dev.netsight.mr.network.withSample
 import java.io.IOException
 import java.text.DateFormat
 import java.text.NumberFormat
@@ -72,7 +74,7 @@ private val Field = Color(0xFFF0F2F0)
 private val Tint = Color(0xFF39705A)
 private val ContentSurface = Color(0xFFFCFDFB)
 private val WindowShape = RoundedCornerShape(28.dp)
-private enum class PanelPage { Home, Settings, Pair }
+private enum class PanelPage { Home, Settings, Pair, History }
 
 private fun errorMessage(error: Exception, pairing: Boolean): Int = when {
     error is HostHttpException && error.status == 429 -> R.string.panel_error_limit
@@ -107,8 +109,8 @@ fun ComputerPanel() {
     var pairing by remember { mutableStateOf(false) }
     var forget by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
-    var readings by remember(session) { mutableStateOf<ComputerReadings?>(null) }
-    var updated by remember(session) { mutableStateOf<Date?>(null) }
+    var history by remember(session) { mutableStateOf(emptyList<HostSample>()) }
+    val lastSample = history.firstOrNull { it.readings != null }
     var readError by remember(session) { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -119,8 +121,7 @@ fun ComputerPanel() {
             try {
                 val latest = reader.read()
                 if (session != paired) return@LaunchedEffect
-                readings = latest
-                updated = Date()
+                history = history.withSample(HostSample(System.currentTimeMillis(), latest))
                 readError = null
             } catch (e: CancellationException) {
                 throw e
@@ -137,6 +138,7 @@ fun ComputerPanel() {
                     page = PanelPage.Pair
                     return@LaunchedEffect
                 }
+                history = history.withSample(HostSample(System.currentTimeMillis(), null))
                 readError = message
             }
             delay(if (readError == null) 5_000 else 10_000)
@@ -174,13 +176,15 @@ fun ComputerPanel() {
     }
 
     val screen = if (session == null && page != PanelPage.Settings) PanelPage.Pair else page
+    val scrolling = key(screen) { rememberScrollState() }
     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(
             Modifier.fillMaxWidth().toolbarSurface(solid).padding(horizontal = 22.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ComputerIcon()
+            Image(painterResource(R.drawable.netsight_mark), contentDescription = null,
+                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)))
             Text("NetSight", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             if (screen != PanelPage.Settings) {
@@ -195,7 +199,7 @@ fun ComputerPanel() {
             }
         }
         Column(
-            Modifier.fillMaxWidth().weight(1f).clip(WindowShape).background(ContentSurface).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 26.dp),
+            Modifier.fillMaxWidth().weight(1f).clip(WindowShape).background(ContentSurface).verticalScroll(scrolling).padding(horizontal = 32.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
@@ -244,7 +248,7 @@ fun ComputerPanel() {
                         }
                     }
                     PanelPage.Home -> {
-                        val computer = readings
+                        val computer = lastSample?.readings
                         ComputerIdentity(
                             title = computer?.hostname?.ifBlank { null } ?: res.getString(R.string.panel_home),
                             model = computer?.model.orEmpty(),
@@ -252,7 +256,7 @@ fun ComputerPanel() {
                                 .filter { it.isNotBlank() }.joinToString(" · "),
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val live = updated != null && readError == null
+                            val live = lastSample != null && readError == null
                             Box(Modifier.size(9.dp).clip(CircleShape).background(if (live) Tint else Secondary))
                             val label = when {
                                 readError != null -> R.string.panel_offline
@@ -260,8 +264,8 @@ fun ComputerPanel() {
                                 else -> R.string.panel_waiting
                             }
                             Detail(res.getString(label))
-                            updated?.let {
-                                Detail(res.getString(R.string.panel_last, DateFormat.getTimeInstance(DateFormat.MEDIUM, locale).format(it)))
+                            lastSample?.let {
+                                Detail(res.getString(R.string.panel_last, DateFormat.getTimeInstance(DateFormat.MEDIUM, locale).format(Date(it.receivedAt))))
                             }
                         }
                         readError?.let {
@@ -269,8 +273,13 @@ fun ComputerPanel() {
                             if (computer != null) Detail(res.getString(R.string.panel_stale))
                             PanelButton(res.getString(R.string.panel_retry), primary = true) { reload++ }
                         }
-                        if (computer != null) Metrics(computer, res, locale)
+                        if (computer != null) {
+                            Metrics(computer, res, locale) { page = PanelPage.History }
+                        } else if (history.isNotEmpty()) {
+                            PanelButton(res.getString(R.string.panel_history)) { page = PanelPage.History }
+                        }
                     }
+                    PanelPage.History -> SampleHistory(history, res, locale) { page = PanelPage.Home }
                     PanelPage.Settings -> {
                         Title(res.getString(R.string.panel_settings))
                         session?.let { Detail(Uri.parse(it.baseUrl).host.orEmpty()) }
@@ -313,17 +322,6 @@ fun ComputerPanel() {
     }
 }
 
-@Composable
-private fun ComputerIcon() {
-    Canvas(Modifier.size(28.dp)) {
-        val stroke = 1.8.dp.toPx()
-        drawRoundRect(Ink, Offset(2.dp.toPx(), 4.dp.toPx()), Size(24.dp.toPx(), 16.dp.toPx()),
-            CornerRadius(3.dp.toPx()), style = Stroke(stroke))
-        drawLine(Ink, Offset(center.x, 20.dp.toPx()), Offset(center.x, 24.dp.toPx()), stroke)
-        drawLine(Ink, Offset(8.dp.toPx(), 24.dp.toPx()), Offset(20.dp.toPx(), 24.dp.toPx()), stroke)
-    }
-}
-
 private fun displaySystem(os: String) = when (os.lowercase(Locale.ROOT)) {
     "darwin" -> "macOS"
     "windows" -> "Windows"
@@ -355,7 +353,7 @@ private fun ComputerIdentity(title: String, model: String, subtitle: String) {
 }
 
 @Composable
-private fun Metrics(host: ComputerReadings, res: Resources, locale: Locale) {
+private fun Metrics(host: ComputerReadings, res: Resources, locale: Locale, onHistory: () -> Unit) {
     val format = remember(locale) { NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 } }
     val memoryUsed = host.memoryUsed
     val memoryTotal = host.memoryTotal
@@ -367,7 +365,11 @@ private fun Metrics(host: ComputerReadings, res: Resources, locale: Locale) {
         HostMetric(R.string.panel_ram, R.drawable.panel_memory_stick, host.memory, memoryDetail),
         HostMetric(R.string.panel_gpu, R.drawable.panel_gpu, host.gpu.takeUnless { host.gpuAvailable == false }),
     )
-    Text(res.getString(R.string.panel_overview), color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(res.getString(R.string.panel_overview), color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
+        PanelButton(res.getString(R.string.panel_history), onClick = onHistory)
+    }
     Divider()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth >= 550.dp) {
@@ -385,8 +387,59 @@ private fun Metrics(host: ComputerReadings, res: Resources, locale: Locale) {
 private data class HostMetric(val label: Int, val icon: Int, val value: Float?, val detail: String? = null)
 
 @Composable
+private fun SampleHistory(history: List<HostSample>, res: Resources, locale: Locale, onBack: () -> Unit) {
+    val clock = remember(locale) { java.text.SimpleDateFormat("HH:mm:ss", locale) }
+    val percent = remember(locale) { NumberFormat.getPercentInstance(locale) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Title(res.getString(R.string.panel_history))
+        PanelButton(res.getString(R.string.panel_back_live), onClick = onBack)
+    }
+    Detail(res.getString(R.string.panel_history_scope))
+    if (history.isEmpty()) {
+        Detail(res.getString(R.string.panel_waiting))
+        return
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            listOf(res.getString(R.string.panel_received), "CPU", res.getString(R.string.panel_ram), "GPU")
+                .forEachIndexed { index, label ->
+                    Text(label, modifier = Modifier.weight(if (index == 0) 1.3f else 1f), color = Secondary, fontSize = 15.sp)
+                }
+        }
+        Divider()
+        history.forEach { sample ->
+            val data = sample.readings
+            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(clock.format(Date(sample.receivedAt)), modifier = Modifier.weight(1.3f), color = Ink, fontSize = 18.sp)
+                if (data == null) {
+                    Text(res.getString(R.string.panel_missed), modifier = Modifier.weight(3f), color = Secondary, fontSize = 16.sp)
+                } else {
+                    val values = listOf(data.cpu, data.memory, data.gpu.takeUnless { data.gpuAvailable == false })
+                    values.forEach { value ->
+                        val measured = value.measuredPercent()
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(measured?.let { percent.format(it / 100f) } ?: res.getString(R.string.panel_unavailable),
+                                color = if (measured == null) Secondary else Ink, fontSize = if (measured == null) 14.sp else 18.sp)
+                            if (measured != null) {
+                                Canvas(Modifier.width(48.dp).height(3.dp)) {
+                                    drawRect(Separator)
+                                    drawRect(Tint, size = Size(size.width * measured / 100f, size.height))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Divider()
+        }
+    }
+}
+
+@Composable
 private fun Meter(metric: HostMetric, res: Resources, locale: Locale, modifier: Modifier) {
-    val measured = metric.value?.takeIf { it.isFinite() && it in 0f..100f }
+    val measured = metric.value.measuredPercent()
     val formatter = remember(locale) { NumberFormat.getPercentInstance(locale) }
     Column(modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

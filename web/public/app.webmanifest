@@ -4,6 +4,11 @@
   "description": "A shared-space status panel for your paired computer",
   "start_url": "/",
   "display": "standalone",
+  "icons": [
+    { "src": "/icons/app-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "/icons/app-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "/icons/app-maskable-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ],
   "theme_color": "#f7f8f7",
   "background_color": "transparent",
   "baseplate_visibility": "hidden",

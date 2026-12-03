@@ -4,6 +4,8 @@ NetSight 在 PICO Space Pro 的共享空间显示已配对电脑的处理器、�
 
 首次使用，在电脑上运行 NetSight 伴侣。已有 USB 或无线本机通道时，选择「连接此电脑」。已配置 HTTPS 的远程伴侣可选「使用配对码」，输入伴侣地址和电脑显示的六位码。可在「连接设置」更换电脑或解除配对。
 
+在「系统状态」打开「最近采样」，可按时间比较本次连接最近 12 次读取的 CPU、内存和 GPU。断线期间显示「未收到采样」，恢复后继续记录。两端仅在当前会话内存中保留这些读数。[应用图标来源](docs/APP_ICON.md)
+
 The native PICO and WebSpatial clients open directly to the paired computer. Both read system metrics, mark stale samples during a disconnection, and offer an English language switch in the header. New companion builds grant the panel only `host:read` access through `GET /api/v1/host`. Older v0.2 companions can still supply the host portion of their existing authenticated status response.
 
 <details>

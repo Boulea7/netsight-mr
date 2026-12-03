@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import {
   computerOrigin, DEFAULT_BRIDGE_URL, forgetHostSession, HostHttpError,
-  pairComputer, readComputer, rememberHostSession, restoreHostSession,
-  type ComputerReadings, type HostSession,
+  pairComputer, readComputer, rememberHostSession, restoreHostSession, withHostSample,
+  type HostSample, type HostSession,
 } from './bridge/host'
 
 const strings = {
   zh: {
+    history: '最近采样', historyScope: '保留本次连接最近 12 次记录，最新的在上方。', backLive: '返回系统状态', received: '读取时间', missed: '未收到采样',
     home: '我的电脑', link: '连接电脑', options: '连接设置', local: '连接此电脑', codeMode: '使用配对码',
     localHint: '在电脑上打开 NetSight 伴侣，然后通过已有的 USB 或无线通道连接。',
     manualHint: '输入电脑上 NetSight 伴侣的 HTTPS 地址，以及它显示的六位配对码。',
@@ -20,6 +21,7 @@ const strings = {
     forget: '解除配对', confirm: '要移除这台电脑的配对吗？', cancel: '取消',
   },
   en: {
+    history: 'Recent samples', historyScope: 'The latest 12 records from this connection, newest first.', backLive: 'Back to status', received: 'Time', missed: 'No sample received',
     home: 'My computer', link: 'Connect a computer', options: 'Connection settings', local: 'Connect this computer', codeMode: 'Use a pairing code',
     localHint: 'Open the NetSight companion on your computer, then use its existing USB or wireless connection.',
     manualHint: 'Enter the HTTPS address and six-digit code shown by the NetSight companion on your computer.',
@@ -35,8 +37,7 @@ const strings = {
 }
 type Language = keyof typeof strings
 type Message = keyof typeof strings.zh
-type Page = 'home' | 'settings' | 'pair'
-interface Sample { data: ComputerReadings; time: Date }
+type Page = 'home' | 'settings' | 'pair' | 'history'
 
 const solidQuery = '(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active), (prefers-reduced-data: reduce)'
 function subscribeDisplayPreference(onChange: () => void) {
@@ -68,6 +69,29 @@ function systemName(os: string): string {
   return ({ darwin: 'macOS', windows: 'Windows', linux: 'Linux' } as Record<string, string>)[os.toLowerCase()] ?? os
 }
 
+function SampleHistory({ history, language, onBack }: { history: HostSample[]; language: Language; onBack: () => void }) {
+  const t = strings[language]
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
+  const fmtPercent = new Intl.NumberFormat(language, { style: 'percent' })
+  const clock = new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+  return <section aria-labelledby="sample-title" onKeyDown={e => { if (e.key === 'Escape') onBack() }}>
+    <div className="section-heading"><h1 id="sample-title" ref={title} tabIndex={-1}>{t.history}</h1><button type="button" onClick={onBack}>{t.backLive}</button></div>
+    <p className="history-note">{t.historyScope}</p>
+    <table className="sample-history" aria-labelledby="sample-title">
+      <thead><tr>{[t.received, 'CPU', t.ram, 'GPU'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+      <tbody>{history.map((entry, index) => <tr key={entry.time.getTime() + '-' + index}>
+        <th scope="row"><time dateTime={entry.time.toISOString()}>{clock.format(entry.time)}</time></th>
+        {entry.data === null ? <td colSpan={3} className="sample-missed">{t.missed}</td> :
+          [entry.data.cpu, entry.data.memory, entry.data.gpu].map((value, column) =>
+            <td key={column}>{value === null ? <small>{t.unavailable}</small> : <>
+              {fmtPercent.format(value / 100)}<i aria-hidden="true"><b style={{ width: value + '%' }} /></i>
+            </>}</td>)}
+      </tr>)}</tbody>
+    </table>
+  </section>
+}
+
 export function ComputerPanel() {
   const [language, setLanguage] = useState<Language>(savedLanguage)
   const t = strings[language]
@@ -85,7 +109,8 @@ export function ComputerPanel() {
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<Message | null>(null)
   const [confirm, setConfirm] = useState(false)
-  const [sample, setSample] = useState<Sample | null>(null)
+  const [history, setHistory] = useState<HostSample[]>([])
+  const sample = history.find(entry => entry.data !== null)
   const [offline, setOffline] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const pairRequest = useRef<AbortController | null>(null)
@@ -103,7 +128,7 @@ export function ComputerPanel() {
 
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en'
-    document.title = 'NetSight · ' + (visible === 'home' ? t.home : visible === 'pair' ? t.link : t.options)
+    document.title = 'NetSight · ' + (visible === 'home' ? t.home : visible === 'pair' ? t.link : visible === 'history' ? t.history : t.options)
     try { localStorage.setItem('netsight_locale', language === 'zh' ? 'zh-CN' : 'en-US') } catch { /* optional */ }
   }, [language, visible, t])
 
@@ -117,7 +142,8 @@ export function ComputerPanel() {
         const result = await readComputer(paired, legacy, controller.signal)
         if (controller.signal.aborted) return
         legacy = result.legacy
-        setSample({ data: result.host, time: new Date() })
+        const received = { data: result.host, time: new Date() }
+        setHistory(current => withHostSample(current, received))
         setOffline(false)
         timer = setTimeout(() => void update(paired), 5_000)
       } catch (error) {
@@ -126,12 +152,14 @@ export function ComputerPanel() {
           forgetHostSession(paired)
           setAddress(paired.baseUrl)
           setManual(!canUseLocal || paired.baseUrl !== DEFAULT_BRIDGE_URL)
-          setSample(null)
+          setHistory([])
           setSession(null)
           setPage('pair')
           setFormError('expired')
           return
         }
+        const missed = { data: null, time: new Date() }
+        setHistory(current => withHostSample(current, missed))
         setOffline(true)
         timer = setTimeout(() => void update(paired), 10_000)
       }
@@ -160,7 +188,7 @@ export function ComputerPanel() {
       if (controller.signal.aborted) return
       rememberHostSession(paired)
       setCode('')
-      setSample(null)
+      setHistory([])
       setOffline(false)
       setSession(paired)
       setAddress(paired.baseUrl)
@@ -184,7 +212,7 @@ export function ComputerPanel() {
   return (
     <main className="computer-window" data-surface={solid ? 'solid' : 'glass'}>
       <header enable-xr={!solid}>
-        <span className="mark"><img src="/favicon.svg" width="33" height="33" alt="" /><span>NetSight</span></span>
+        <span className="mark"><img src="/icons/app-192.png" width="33" height="33" alt="" /><span>NetSight</span></span>
         <nav aria-label={t.options}>
           {visible !== 'settings' && <button type="button" className="settings-button" disabled={busy} onClick={() => { setCode(''); setPage('settings') }}>
             <img src="/lucide/settings-2.svg" alt="" width="18" height="18" />{t.options}
@@ -227,7 +255,7 @@ export function ComputerPanel() {
               {button(t.retry, () => setRefresh(x => x + 1), true)}
             </div>}
             {sample && <section aria-labelledby="sys-title">
-              <h2 id="sys-title">{t.metrics}</h2>
+              <div className="section-heading"><h2 id="sys-title">{t.metrics}</h2>{button(t.history, () => setPage('history'))}</div>
               <dl className="metrics">
                 {(['cpu', 'ram', 'gpu'] as const).map(metric => {
                   const value = metric === 'ram' ? sample.data.memory : sample.data[metric]
@@ -242,8 +270,10 @@ export function ComputerPanel() {
                 })}
               </dl>
             </section>}
+            {!sample && history.length > 0 && button(t.history, () => setPage('history'))}
           </section>
         )}
+        {visible === 'history' && <SampleHistory history={history} language={language} onBack={() => setPage('home')} />}
         {visible === 'settings' && <section>
           <h1>{t.options}</h1>
           {session && <p className="intro">{new URL(session.baseUrl).host}</p>}
@@ -259,7 +289,7 @@ export function ComputerPanel() {
             <p>{t.confirm}</p>
             <div className="actions">
               {button(t.forget, () => {
-                forgetHostSession(session); setSession(null); setSample(null); setFormError(null)
+                forgetHostSession(session); setSession(null); setHistory([]); setFormError(null)
                 setConfirm(false); setAddress(''); setManual(!canUseLocal); setPage('pair')
               }, true)}
               {button(t.cancel, () => setConfirm(false))}
