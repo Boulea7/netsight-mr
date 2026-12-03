@@ -35,4 +35,6 @@
     <string name="panel_overview">系统状态</string>
     <string name="panel_change">更换电脑</string>
     <string name="panel_stale">以下为上次读取的状态。</string>
+    <string name="panel_reduce_transparency">减少透明度</string>
+    <string name="panel_system_display">已跟随设备设置</string>
 </resources>

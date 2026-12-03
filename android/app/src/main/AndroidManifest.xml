@@ -15,7 +15,7 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_spatial_launcher"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/NetSightSpatialTheme">
         <meta-data android:name="pico.spatial.use_experimental_api" android:value="1" />
         <activity
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboardHidden|navigation|keyboard"
@@ -44,7 +44,7 @@
                 android:value="1" />
             <meta-data
                 android:name="pico.spatial.windowcontainer.materialbackground"
-                android:value="1" />
+                android:value="0" />
         </activity>
         <meta-data
             android:name="icon.3d.list"

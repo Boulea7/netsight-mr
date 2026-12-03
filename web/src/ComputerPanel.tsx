@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import {
   computerOrigin, DEFAULT_BRIDGE_URL, forgetHostSession, HostHttpError,
   pairComputer, readComputer, rememberHostSession, restoreHostSession,
@@ -15,7 +15,7 @@ const strings = {
     retry: '重试', network: '无法连接。请确认伴侣正在运行，并检查连接通道。',
     expired: '配对已失效，请重新连接这台电脑。', invalidCode: '请查看电脑上的最新配对码并重试。',
     limit: '尝试次数较多，请稍后使用新的配对码重试。', invalid: '请输入有效的 HTTPS 地址，或使用本机通道。',
-    stale: '以下为上次读取的状态。', metrics: '系统状态', cpu: '处理器', ram: '内存', gpu: '图形处理器',
+    reduced: '减少透明度', follows: '已跟随设备设置', stale: '以下为上次读取的状态。', metrics: '系统状态', cpu: '处理器', ram: '内存', gpu: '图形处理器',
     unavailable: '暂无读数', used: '已用', of: '共', done: '完成', change: '更换电脑',
     forget: '解除配对', confirm: '要移除这台电脑的配对吗？', cancel: '取消',
   },
@@ -28,7 +28,7 @@ const strings = {
     retry: 'Retry', network: 'Cannot connect. Check that the companion is running and the connection is available.',
     expired: 'Your pairing has expired. Connect this computer again.', invalidCode: 'Check the current pairing code on your computer and try again.',
     limit: 'Too many attempts. Wait a moment and try again with a fresh code.', invalid: 'Enter an HTTPS address, or use the local tunnel.',
-    stale: 'Showing the last available readings.', metrics: 'System status', cpu: 'Processor', ram: 'Memory', gpu: 'Graphics',
+    reduced: 'Reduce transparency', follows: 'Following device settings', stale: 'Showing the last available readings.', metrics: 'System status', cpu: 'Processor', ram: 'Memory', gpu: 'Graphics',
     unavailable: 'Unavailable', used: 'Used', of: 'of', done: 'Done', change: 'Change computer',
     forget: 'Unpair', confirm: 'Remove the pairing for this computer?', cancel: 'Cancel',
   },
@@ -37,6 +37,18 @@ type Language = keyof typeof strings
 type Message = keyof typeof strings.zh
 type Page = 'home' | 'settings' | 'pair'
 interface Sample { data: ComputerReadings; time: Date }
+
+const solidQuery = '(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active), (prefers-reduced-data: reduce)'
+function subscribeDisplayPreference(onChange: () => void) {
+  const query = window.matchMedia?.(solidQuery)
+  query?.addEventListener?.('change', onChange)
+  return () => query?.removeEventListener?.('change', onChange)
+}
+function systemNeedsSolid(): boolean {
+  const device = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } }
+  return !!window.matchMedia?.(solidQuery).matches || (device.deviceMemory ?? 8) <= 2 ||
+    (device.hardwareConcurrency || 8) <= 2 || !!device.connection?.saveData
+}
 
 function savedLanguage(): Language {
   try { return localStorage.getItem('netsight_locale') === 'en-US' ? 'en' : 'zh' }
@@ -59,6 +71,11 @@ function systemName(os: string): string {
 export function ComputerPanel() {
   const [language, setLanguage] = useState<Language>(savedLanguage)
   const t = strings[language]
+  const [reduceTransparency, setReduceTransparency] = useState(() => {
+    try { return localStorage.getItem('netsight_solid_controls') === '1' } catch { return false }
+  })
+  const systemSolid = useSyncExternalStore(subscribeDisplayPreference, systemNeedsSolid, () => true)
+  const solid = reduceTransparency || systemSolid
   const [session, setSession] = useState<HostSession | null>(restoreHostSession)
   const [page, setPage] = useState<Page>('home')
   const canUseLocal = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
@@ -72,7 +89,7 @@ export function ComputerPanel() {
   const [offline, setOffline] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const pairRequest = useRef<AbortController | null>(null)
-  const visible = session ? page : 'pair'
+  const visible = session || page === 'settings' ? page : 'pair'
   const [polling, setPolling] = useState(!document.hidden)
 
   useEffect(() => {
@@ -165,11 +182,11 @@ export function ComputerPanel() {
     <button type="button" className={primary ? 'primary' : 'secondary'} onClick={action}>{label}</button>
 
   return (
-    <main className="computer-window">
-      <header>
+    <main className="computer-window" data-surface={solid ? 'solid' : 'glass'}>
+      <header enable-xr={!solid}>
         <span className="mark"><img src="/favicon.svg" width="33" height="33" alt="" /><span>NetSight</span></span>
         <nav aria-label={t.options}>
-          {visible === 'home' && <button type="button" className="settings-button" onClick={() => setPage('settings')}>
+          {visible !== 'settings' && <button type="button" className="settings-button" disabled={busy} onClick={() => { setCode(''); setPage('settings') }}>
             <img src="/lucide/settings-2.svg" alt="" width="18" height="18" />{t.options}
           </button>}
           {button(language === 'zh' ? 'English' : '简体中文', () => setLanguage(language === 'zh' ? 'en' : 'zh'))}
@@ -227,10 +244,18 @@ export function ComputerPanel() {
             </section>}
           </section>
         )}
-        {visible === 'settings' && session && <section>
+        {visible === 'settings' && <section>
           <h1>{t.options}</h1>
-          <p className="intro">{new URL(session.baseUrl).host}</p>
-          {confirm ? <>
+          {session && <p className="intro">{new URL(session.baseUrl).host}</p>}
+          <button type="button" className="transparency-preference" role="switch" aria-checked={solid}
+            disabled={systemSolid} aria-label={t.reduced} onClick={() => {
+              const next = !reduceTransparency
+              setReduceTransparency(next)
+              try { localStorage.setItem('netsight_solid_controls', next ? '1' : '0') } catch { /* optional */ }
+            }}>
+            <span>{t.reduced}{systemSolid && <small>{t.follows}</small>}</span><i aria-hidden="true" />
+          </button>
+          {confirm && session ? <>
             <p>{t.confirm}</p>
             <div className="actions">
               {button(t.forget, () => {
@@ -241,8 +266,8 @@ export function ComputerPanel() {
             </div>
           </> : <div className="actions">
             {button(t.done, () => setPage('home'), true)}
-            {button(t.change, () => { setAddress(session.baseUrl); setCode(''); setManual(true); setFormError(null); setPage('pair') })}
-            {button(t.forget, () => setConfirm(true))}
+            {session && button(t.change, () => { setAddress(session.baseUrl); setCode(''); setManual(true); setFormError(null); setPage('pair') })}
+            {session && button(t.forget, () => setConfirm(true))}
           </div>}
         </section>}
       </div>

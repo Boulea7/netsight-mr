@@ -114,6 +114,20 @@ describe('paired computer', () => {
       .toEqual(['/api/v1/devices', '/api/v1/host', '/api/v1/devices', '/api/v1/host'])
   })
 
+  it('allows an unpaired user to reduce transparency and keeps the preference after reopening', async () => {
+    const initial = render(<ComputerPanel />)
+    fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+    const toggle = screen.getByRole('switch', { name: '减少透明度' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: '完成' }))
+    expect(screen.getByRole('main')).toHaveAttribute('data-surface', 'solid')
+    expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
+    initial.unmount()
+    render(<ComputerPanel />)
+    expect(screen.getByRole('main')).toHaveAttribute('data-surface', 'solid')
+  })
+
   it('rejects ambiguous addresses and incomplete storage, and distinguishes zero from unsupported sensors', () => {
     localStorage.setItem(STORAGE_BRIDGE_TOKEN_KEY, 'orphan-fixture')
     expect(restoreHostSession()).toBeNull()

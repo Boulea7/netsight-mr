@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -25,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -46,8 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
-import com.pico.spatial.ui.foundation.material.backgroundMaterial
-import com.pico.spatial.ui.platform.Material
 import dev.netsight.mr.R
 import dev.netsight.mr.network.ComputerReadings
 import dev.netsight.mr.network.HostHttpException
@@ -70,8 +70,7 @@ private val Secondary = Color(0xFF545A57)
 private val Separator = Color(0xFFD5DAD6)
 private val Field = Color(0xFFF0F2F0)
 private val Tint = Color(0xFF39705A)
-private val ContentSurface = Color(0xECFCFDFB)
-private val ToolbarSurface = Color(0x94FFFFFF)
+private val ContentSurface = Color(0xFFFCFDFB)
 private val WindowShape = RoundedCornerShape(28.dp)
 private enum class PanelPage { Home, Settings, Pair }
 
@@ -89,6 +88,9 @@ fun ComputerPanel() {
     val store = remember { SecureBridgeTokenStore(context) }
     val monitor = remember { HostMonitor() }
     val preferences = remember { context.getSharedPreferences("computer_panel", Context.MODE_PRIVATE) }
+    var reduceTransparency by remember { mutableStateOf(preferences.getBoolean("solid_controls", false)) }
+    val systemSolid = deviceNeedsSolidControls()
+    val solid = reduceTransparency || systemSolid
     var english by remember { mutableStateOf(preferences.getBoolean("english", false)) }
     val locale = if (english) Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE
     val res = remember(locale, context) {
@@ -171,24 +173,19 @@ fun ComputerPanel() {
         }
     }
 
-    val screen = if (session == null) PanelPage.Pair else page
-    Column(
-        Modifier.fillMaxSize().clip(WindowShape)
-            .backgroundMaterial(true, Material.Thin)
-            .background(ContentSurface)
-            .border(1.dp, Color.White.copy(alpha = .72f), WindowShape),
-    ) {
+    val screen = if (session == null && page != PanelPage.Settings) PanelPage.Pair else page
+    Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(
-            Modifier.fillMaxWidth().background(ToolbarSurface)
-                .padding(horizontal = 26.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().toolbarSurface(solid).padding(horizontal = 22.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             ComputerIcon()
             Text("NetSight", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
-            if (screen == PanelPage.Home && session != null) {
-                PanelButton(res.getString(R.string.panel_settings), icon = R.drawable.panel_settings_2) {
+            if (screen != PanelPage.Settings) {
+                PanelButton(res.getString(R.string.panel_settings), enabled = !pairing, icon = R.drawable.panel_settings_2) {
+                    code = ""
                     page = PanelPage.Settings
                 }
             }
@@ -197,9 +194,8 @@ fun ComputerPanel() {
                 preferences.edit().putBoolean("english", english).apply()
             }
         }
-        Divider()
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 26.dp),
+            Modifier.fillMaxWidth().weight(1f).clip(WindowShape).background(ContentSurface).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
@@ -277,8 +273,16 @@ fun ComputerPanel() {
                     }
                     PanelPage.Settings -> {
                         Title(res.getString(R.string.panel_settings))
-                        Detail(Uri.parse(session?.baseUrl).host.orEmpty())
-                        if (forget) {
+                        session?.let { Detail(Uri.parse(it.baseUrl).host.orEmpty()) }
+                        TransparencyPreference(
+                            label = res.getString(R.string.panel_reduce_transparency),
+                            enabled = !systemSolid, checked = solid,
+                            systemNote = if (systemSolid) res.getString(R.string.panel_system_display) else null,
+                        ) {
+                            reduceTransparency = it
+                            preferences.edit().putBoolean("solid_controls", it).apply()
+                        }
+                        if (forget && session != null) {
                             Detail(res.getString(R.string.panel_forget_ask))
                             PanelButton(res.getString(R.string.panel_forget), primary = true) {
                                 store.clear()
@@ -294,13 +298,13 @@ fun ComputerPanel() {
                             PanelButton(res.getString(R.string.panel_cancel)) { forget = false }
                         } else {
                             PanelButton(res.getString(R.string.panel_done), primary = true) { page = PanelPage.Home }
-                            PanelButton(res.getString(R.string.panel_change)) {
+                            if (session != null) PanelButton(res.getString(R.string.panel_change)) {
                                 manual = true
                                 code = ""
                                 pairingError = null
                                 page = PanelPage.Pair
                             }
-                            PanelButton(res.getString(R.string.panel_forget)) { forget = true }
+                            if (session != null) PanelButton(res.getString(R.string.panel_forget)) { forget = true }
                         }
                     }
                 }
@@ -426,6 +430,7 @@ private fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(S
 
 @Composable
 private fun PanelField(label: String, value: String, secret: Boolean = false, enabled: Boolean, onChange: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, fontSize = 17.sp, color = Ink, fontWeight = FontWeight.Medium)
         BasicTextField(
@@ -433,10 +438,11 @@ private fun PanelField(label: String, value: String, secret: Boolean = false, en
             textStyle = TextStyle(fontSize = 20.sp, color = Ink),
             keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.NumberPassword else KeyboardType.Uri),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            cursorBrush = SolidColor(Ink), modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+            cursorBrush = SolidColor(Ink), modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.semantics { contentDescription = label },
             decorationBox = { inner ->
                 Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(14.dp))
-                    .background(Field).padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) { inner() }
+                    .background(Field).border(if (focused) 2.dp else 0.dp, if (focused) Tint else Color.Transparent, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) { inner() }
             },
         )
     }
@@ -451,20 +457,47 @@ private fun PanelButton(label: String, primary: Boolean = false, enabled: Boolea
     val pressed by interactions.collectIsPressedAsState()
     val background = when {
         !enabled -> Field
-        primary && pressed -> Color(0xFF4B524E)
-        primary -> Ink
-        pressed || hovered || focused -> Field
+        primary && pressed -> Color(0xFF264738)
+        primary && hovered -> Color(0xFF456B53)
+        primary -> Color(0xFF355A45)
+        pressed -> Color(0xFFD6E4D7)
+        hovered -> Color(0x86FFFFFF)
+        focused -> Field
         else -> Color.Transparent
     }
     Box(Modifier.heightIn(min = 60.dp).clip(shape)
         .background(background)
-        .border(1.dp, if (enabled && (hovered || focused)) Secondary else Color.Transparent, shape)
+        .border(2.dp, if (enabled && focused) Tint else Color.Transparent, shape)
         .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = if (primary) 26.dp else 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (icon != null) Image(painterResource(icon), null, Modifier.size(19.dp), colorFilter = ColorFilter.tint(Ink))
             Text(label, color = when { !enabled -> Secondary; primary -> Color.White; else -> Ink },
                 fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun TransparencyPreference(label: String, enabled: Boolean, checked: Boolean, systemNote: String?,
+    onChange: (Boolean) -> Unit) {
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(14.dp))
+            .border(2.dp, if (focused) Tint else Color.Transparent, RoundedCornerShape(14.dp))
+            .toggleable(value = checked, interactionSource = interactions, indication = null, enabled = enabled,
+                role = Role.Switch, onValueChange = onChange).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            if (systemNote != null) Detail(systemNote)
+        }
+        Box(Modifier.size(width = 48.dp, height = 28.dp).clip(CircleShape)
+            .background(if (checked) Tint else Color(0xFF839185)).padding(3.dp),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(ContentSurface))
         }
     }
 }

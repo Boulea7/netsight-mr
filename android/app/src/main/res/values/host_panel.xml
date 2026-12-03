@@ -35,4 +35,6 @@
     <string name="panel_overview">System status</string>
     <string name="panel_change">Change computer</string>
     <string name="panel_stale">Showing the last available readings.</string>
+    <string name="panel_reduce_transparency">Reduce transparency</string>
+    <string name="panel_system_display">Following device settings</string>
 </resources>
