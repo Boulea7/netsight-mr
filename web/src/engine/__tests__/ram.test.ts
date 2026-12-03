@@ -69,6 +69,7 @@ describe('Cyberdeck RAM Budget Calculations', () => {
       cooldown_sec: 6,
       cooldown_remaining_ms: 3000,
       requires_confirm: false,
+      hold_ms: 0,
     })
     expect(prog.active).toBe(true)
     expect(prog.ratioRemaining).toBeCloseTo(0.5, 2)

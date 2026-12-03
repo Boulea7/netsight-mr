@@ -1,12 +1,12 @@
-import type { AestheticTheme, ConnectionMode, RailView } from '../protocol/types'
-import { AudioIcon, BridgeIcon, ReticleIcon, SignalsIcon, ThemeIcon } from './Icons'
+import type { AestheticTheme, BridgeLinkState, RailView } from '../protocol/types'
+import { useI18n } from '../i18n'
+import { AudioIcon, BridgeIcon, GlobeIcon, ReticleIcon, SignalsIcon, ThemeIcon } from './Icons'
 
 interface SpatialRailProps {
   activeView: RailView
   theme: AestheticTheme
   sfxEnabled: boolean
-  mode: ConnectionMode
-  bridgeConnected: boolean
+  linkState: BridgeLinkState
   eventCount: number
   onSelectView: (view: RailView) => void
   onToggleTheme: () => void
@@ -17,26 +17,34 @@ export function SpatialRail({
   activeView,
   theme,
   sfxEnabled,
-  mode,
-  bridgeConnected,
+  linkState,
   eventCount,
   onSelectView,
   onToggleTheme,
   onToggleSfx,
 }: SpatialRailProps) {
+  const { locale, toggleLocale, t } = useI18n()
+
+  const linkDotClass =
+    linkState === 'connected'
+      ? 'is-live'
+      : linkState === 'reconnecting' || linkState === 'connecting' || linkState === 'probing'
+        ? 'is-reconnecting'
+        : 'is-unpaired'
+
   return (
-    <nav
+    <aside
       className="spatial-rail glass-hud"
       data-testid="spatial-rail"
       enable-xr
-      aria-label="Primary spatial navigation"
+      aria-label={t('navPrimaryLabel')}
     >
-      <div className="rail-brand" title="NetSight MR">
+      <div className="rail-brand" title={t('appTitle')}>
         <span className="brand-mark">NS</span>
       </div>
 
-      {/* <= 3 primary views per visionOS / PICO OS 6 ergonomics */}
-      <div className="rail-group" role="tablist" aria-orientation="vertical">
+      {/* <= 3 primary views per visionOS / PICO OS 6 spatial ergonomics */}
+      <nav className="rail-group" role="tablist" aria-orientation="vertical" aria-label={t('navPrimaryLabel')}>
         <button
           type="button"
           role="tab"
@@ -44,10 +52,10 @@ export function SpatialRail({
           className={`rail-btn ${activeView === 'stage' ? 'is-active' : ''}`}
           data-testid="rail-view-stage"
           onClick={() => onSelectView('stage')}
-          aria-label="Spatial Stage"
+          aria-label={t('navStageFull')}
         >
           <ReticleIcon size={22} />
-          <span className="rail-label">Stage</span>
+          <span className="rail-label">{t('navStage')}</span>
         </button>
 
         <button
@@ -57,10 +65,10 @@ export function SpatialRail({
           className={`rail-btn ${activeView === 'signals' ? 'is-active' : ''}`}
           data-testid="rail-view-signals"
           onClick={() => onSelectView('signals')}
-          aria-label="Signals Log"
+          aria-label={t('navSignalsFull')}
         >
           <SignalsIcon size={22} />
-          <span className="rail-label">Signals</span>
+          <span className="rail-label">{t('navSignals')}</span>
           {eventCount > 0 && <span className="rail-count">{eventCount}</span>}
         </button>
 
@@ -71,36 +79,45 @@ export function SpatialRail({
           className={`rail-btn ${activeView === 'bridge' ? 'is-active' : ''}`}
           data-testid="rail-view-bridge"
           onClick={() => onSelectView('bridge')}
-          aria-label="Bridge Link"
+          aria-label={t('navBridgeFull')}
         >
           <BridgeIcon size={22} />
-          <span className="rail-label">Bridge</span>
-          <span
-            className={`rail-link-dot ${
-              mode === 'bridge' && bridgeConnected ? 'is-live' : 'is-sim'
-            }`}
-          />
+          <span className="rail-label">{t('navBridge')}</span>
+          <span className={`rail-link-dot ${linkDotClass}`} />
         </button>
-      </div>
+      </nav>
 
       <div className="rail-divider" aria-hidden="true" />
 
-      {/* Dual Aesthetic Switcher & Opt-in SFX Toggle */}
+      {/* Dual Aesthetic Switcher, Instant 中/EN Locale Toggle & Opt-in SFX */}
       <div className="rail-utilities">
+        <button
+          type="button"
+          className="rail-btn"
+          data-testid="locale-toggle-btn"
+          data-locale={locale}
+          onClick={toggleLocale}
+          aria-label={t('localeToggleLabel')}
+          title={t('localeToggleLabel')}
+        >
+          <GlobeIcon size={20} />
+          <span className="rail-label">{t('localeToggleShort')}</span>
+        </button>
+
         <button
           type="button"
           className="rail-btn"
           data-testid="theme-toggle-btn"
           onClick={onToggleTheme}
           aria-label={
-            theme === 'cyber-optics'
-              ? 'Switch to ctOS Minimal theme'
-              : 'Switch to Cyber-Optics theme'
+            theme === 'cyber-optics' ? t('themeSwitchToCtos') : t('themeSwitchToCyber')
           }
-          title={theme === 'cyber-optics' ? 'Theme: Cyber-Optics' : 'Theme: ctOS Minimal'}
+          title={theme === 'cyber-optics' ? t('themeCyberFull') : t('themeCtosFull')}
         >
           <ThemeIcon size={20} />
-          <span className="rail-label">{theme === 'cyber-optics' ? 'Cyber' : 'ctOS'}</span>
+          <span className="rail-label">
+            {theme === 'cyber-optics' ? t('themeCyber') : t('themeCtos')}
+          </span>
         </button>
 
         <button
@@ -109,13 +126,13 @@ export function SpatialRail({
           data-testid="sfx-toggle-btn"
           onClick={onToggleSfx}
           aria-pressed={sfxEnabled}
-          aria-label={sfxEnabled ? 'Mute spatial audio cues' : 'Enable opt-in spatial audio cues'}
-          title="Opt-in Click/Lock Audio SFX (Silent on hover)"
+          aria-label={sfxEnabled ? t('sfxToggleMute') : t('sfxToggleEnable')}
+          title={t('sfxToggleEnable')}
         >
           <AudioIcon enabled={sfxEnabled} size={20} />
-          <span className="rail-label">{sfxEnabled ? 'SFX On' : 'Muted'}</span>
+          <span className="rail-label">{sfxEnabled ? t('sfxOn') : t('sfxMuted')}</span>
         </button>
       </div>
-    </nav>
+    </aside>
   )
 }

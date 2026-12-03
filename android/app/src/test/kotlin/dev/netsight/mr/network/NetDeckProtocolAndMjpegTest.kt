@@ -1,67 +1,116 @@
 package dev.netsight.mr.network
 
+import dev.netsight.mr.model.OnboardingStatus
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetDeckProtocolAndMjpegTest {
 
     @Test
-    fun parsesCanonicalBridgeHealthAndPairClaim() {
+    fun parsesV2LiveHealthAutoPairAndDiscoveryScan() {
         val healthJson = """
             {
               "status": "ok",
+              "ok": true,
               "service": "netdeck-bridge",
-              "version": "0.1.0",
-              "mode": "demo",
+              "version": "0.2.0",
+              "mode": "live",
               "pair_required": true,
-              "demo_pair_code": "482910",
-              "devices_count": 4,
-              "ws_path": "/ws/telemetry"
+              "auto_pair_available": true,
+              "hostname": "StudioMac",
+              "devices_count": 3,
+              "live_ready_count": 2,
+              "pairing_required_count": 1,
+              "ws_path": "/ws/telemetry",
+              "discovery_path": "/api/v1/discovery/scan"
             }
         """.trimIndent()
         val health = NetDeckProtocolParser.parseHealth(healthJson)
         assertTrue(health.ok)
-        assertEquals("demo", health.mode)
-        assertEquals("482910", health.demoPairCode)
-        assertEquals(4, health.devicesCount)
+        assertEquals("live", health.mode)
+        assertTrue(health.autoPairAvailable)
+        assertEquals("StudioMac", health.hostName)
+        assertEquals(3, health.devicesCount)
+        assertEquals(2, health.liveReadyCount)
 
         val pairJson = """
             {
-              "token": "ns-session-demo-token",
-              "expires_at": "2026-12-03T12:00:00Z",
-              "scopes": ["telemetry:read", "stream:read", "actions:execute"],
-              "session_id": "sess-001"
+              "token": "ns-live-session-token",
+              "expires_at": "2026-12-04T12:00:00Z",
+              "scopes": ["telemetry:read", "stream:read", "actions:execute", "config:write"],
+              "session_id": "sess-v2-01",
+              "auto_paired": true
             }
         """.trimIndent()
         val pair = NetDeckProtocolParser.parsePairClaim(pairJson)
-        assertEquals("ns-session-demo-token", pair.token)
-        assertEquals(3, pair.scopes.size)
-        assertEquals("sess-001", pair.sessionId)
+        assertEquals("ns-live-session-token", pair.token)
+        assertTrue(pair.autoPaired)
+        assertEquals(4, pair.scopes.size)
+
+        val scanJson = """
+            {
+              "ok": true,
+              "scanned_at": "2026-12-03T12:00:00Z",
+              "duration_ms": 1820,
+              "counts": {"total": 2, "live_ready": 1, "pairing_required": 1, "configured": 0},
+              "devices": [
+                {
+                  "id": "airplay-livingroom",
+                  "name": "客厅",
+                  "kind": "media",
+                  "onboarding_status": "LIVE_READY",
+                  "protocol": "airplay",
+                  "ip": "192.0.2.33",
+                  "port": 7000,
+                  "has_video": false
+                },
+                {
+                  "id": "onvif-front-door",
+                  "name": "Front Door CCTV",
+                  "kind": "camera",
+                  "onboarding_status": "PAIRING_REQUIRED",
+                  "pairing_hint": "Provide ONVIF username & password in Stage 2",
+                  "protocol": "onvif",
+                  "ip": "192.0.2.80",
+                  "port": 554,
+                  "rtsp_url": "rtsp://192.0.2.80:554/stream1",
+                  "has_video": true
+                }
+              ]
+            }
+        """.trimIndent()
+        val scan = NetDeckProtocolParser.parseDiscoveryScan(scanJson)
+        assertEquals(2, scan.devices.size)
+        assertEquals(1, scan.liveReadyCount)
+        assertEquals(1, scan.pairingRequiredCount)
+        assertEquals(OnboardingStatus.LIVE_READY, scan.devices[0].onboardingStatus)
+        assertEquals(OnboardingStatus.PAIRING_REQUIRED, scan.devices[1].onboardingStatus)
+        assertEquals("rtsp://192.0.2.80:554/stream1", scan.devices[1].rtspUrl)
     }
 
     @Test
-    fun parsesCanonicalWebSocketTelemetryEnvelopeAnd428ConfirmResponse() {
+    fun parsesV2WebSocketTelemetryHubsAnchorsAnd428ConfirmResponse() {
         val wsFrame = """
             {
               "type": "telemetry",
               "seq": 42,
-              "timestamp": "2026-12-03T04:00:00Z",
+              "timestamp": "2026-12-03T12:15:00Z",
               "payload": {
-                "mode": "demo",
+                "mode": "live",
                 "host": {
-                  "cpu_percent": 34.5,
-                  "ram_percent": 61.2,
-                  "gpu_percent": 22.0,
-                  "thermal_c": 51.4,
-                  "active_app": "Spatial Studio",
-                  "active_track": "Neon Horizon",
-                  "media_playing": true
+                  "hostname": "StudioMac",
+                  "cpu_percent": 28.4,
+                  "ram_percent": 54.0,
+                  "gpu_available": false,
+                  "thermal_available": false,
+                  "active_app": "Xcode"
                 },
                 "ram_budget": {
                   "available": 10.5,
@@ -71,22 +120,23 @@ class NetDeckProtocolAndMjpegTest {
                 },
                 "devices": [
                   {
-                    "id": "workstation-mac",
-                    "name": "Workstation",
+                    "id": "local-mac",
+                    "name": "StudioMac",
                     "kind": "workstation",
-                    "status": "online",
-                    "signal_strength": 97,
-                    "latency_ms": 8,
-                    "stream_url": "/stream/workstation-mac.mjpeg",
-                    "metrics": {"cpu": "34%"},
+                    "onboarding_status": "LIVE_READY",
+                    "protocol": "macos",
+                    "ip": "127.0.0.1",
+                    "has_video": true,
+                    "stream_url": "/stream/local-mac.mjpeg",
                     "actions": [
                       {
-                        "id": "isolate-node",
-                        "label": "Isolate Node",
+                        "id": "lock-screen",
+                        "label": "Lock Screen",
                         "tier": 3,
                         "ram_cost": 6,
                         "cooldown_sec": 8,
-                        "requires_confirm": true
+                        "requires_confirm": true,
+                        "hold_ms": 1500
                       }
                     ]
                   }
@@ -96,25 +146,42 @@ class NetDeckProtocolAndMjpegTest {
         """.trimIndent()
         val snap = NetDeckProtocolParser.parseTelemetryFrame(wsFrame)
         assertEquals("telemetry", snap.type)
-        assertEquals(42L, snap.seq)
-        assertEquals(34.5f, snap.host.cpuPercent, 0.01f)
-        assertEquals(10, snap.ramBudget.availableInt)
-        assertEquals(1, snap.devices.size)
-        assertEquals("workstation-mac", snap.devices[0].id)
+        assertTrue(snap.host.hasLiveTelemetry)
+        assertNull(snap.host.gpuPercent)
+        assertNull(snap.host.thermalC)
+        assertEquals(1500L, snap.devices[0].actions[0].effectiveHoldMs)
         assertTrue(snap.devices[0].actions[0].requiresConfirm)
+
+        val hubsJson = """
+            {
+              "home_assistant": {"configured": true, "connected": true, "url": "http://ha.local:8123", "entity_count": 18},
+              "matter": {"configured": true, "connected": false, "ws_url": "ws://127.0.0.1:5580/ws", "node_count": 0},
+              "miio_devices": [{}],
+              "onvif_cameras": [{}, {}],
+              "smart_tvs": [{}]
+            }
+        """.trimIndent()
+        val hubs = NetDeckProtocolParser.parseHubsSummary(hubsJson)
+        assertTrue(hubs.homeAssistantConnected)
+        assertEquals(18, hubs.homeAssistantEntities)
+        assertEquals(1, hubs.miioCount)
+        assertEquals(2, hubs.onvifCount)
+        assertEquals(1, hubs.smartTvCount)
 
         val confirmRequiredBody = """
             {
               "ok": false,
               "error_code": "confirmation_required",
               "confirm_token": "tok-tier3-991",
-              "message": "Hold to confirm destructive system signal"
+              "hold_ms": 1500,
+              "message": "Hold 1.5s to breach destructive system action"
             }
         """.trimIndent()
         val exec428 = NetDeckProtocolParser.parseActionExecute(confirmRequiredBody, statusCode = 428)
         assertFalse(exec428.ok)
         assertEquals(428, exec428.statusCode)
         assertEquals("confirmation_required", exec428.errorCode)
+        assertEquals(1500L, exec428.holdMs)
         assertEquals("tok-tier3-991", exec428.confirmToken)
     }
 

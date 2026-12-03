@@ -1,7 +1,7 @@
 {
   "name": "netsight-mr-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "NetSight MR — WebSpatial React 2.0 Mixed Reality Spatial Device Profiler & Signal Action Deck for PICO Space Pro",
   "scripts": {

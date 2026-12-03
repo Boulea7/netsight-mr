@@ -11,7 +11,7 @@ sealed class RamSpendResult {
 
 /**
  * Deterministic tactical RAM budget and per-(device, action) cooldown tracker.
- * Mirrors netdeck-bridge's 12-RAM / 1.0 RAM/sec recharge model so SimGrid and Live mode feel identical.
+ * Mirrors netdeck-bridge's 12-RAM / 1.0 RAM/sec recharge model for smooth local interpolation between WS frames.
  */
 class RamBudgetEngine(
     val maxRam: Int = 12,

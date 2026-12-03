@@ -1,27 +1,60 @@
 package dev.netsight.mr.model
 
+import java.net.URLEncoder
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
  * Dual aesthetic switcher:
- * - CYBER_OPTICS: Calm translucent obsidian Cloud Crystal + high-contrast amber/cyan tactical HUD.
- * - CTOS_MINIMAL: Crisp translucent white/frost Cloud Crystal + high-contrast signal blue HUD.
+ * - CYBER_OPTICS: Translucent obsidian Kiroshi Optics glass + amber/cyan tactical HUD.
+ * - CTOS_MINIMAL: Crisp frost ctOS Cloud Crystal + high-contrast signal blue HUD.
  */
 enum class NetSightThemeMode {
     CYBER_OPTICS,
     CTOS_MINIMAL,
 }
 
-enum class ConnectionMode {
-    SIM_GRID,
-    LIVE_BRIDGE,
+enum class AppLanguage {
+    ZH_CN,
+    EN_US,
+}
+
+enum class BridgeLinkState {
+    RADAR_STANDBY,
+    PROBING,
+    PAIRING_REQUIRED,
+    CONNECTING,
+    LIVE_CONNECTED,
+    RECONNECTING,
+    UNREACHABLE,
+}
+
+enum class OnboardingStage(val index: Int) {
+    STAGE_0_RADAR(0),
+    STAGE_1_BRIDGE(1),
+    STAGE_2_PROTOCOLS(2),
+    STAGE_3_PIN_REALITY(3),
+}
+
+enum class OnboardingStatus {
+    LIVE_READY,
+    PAIRING_REQUIRED,
+    CONFIGURED;
+
+    companion object {
+        fun fromWire(value: String?): OnboardingStatus = when (value?.uppercase()?.trim()) {
+            "LIVE_READY", "READY", "ONLINE" -> LIVE_READY
+            "CONFIGURED", "PAIRED" -> CONFIGURED
+            "PAIRING_REQUIRED", "NEEDS_PAIRING", "AUTH_REQUIRED", "UNCONFIGURED" -> PAIRING_REQUIRED
+            else -> PAIRING_REQUIRED
+        }
+    }
 }
 
 enum class NavSection {
     OPTICS,
+    WIZARD,
     ANCHORS,
-    BRIDGE,
 }
 
 enum class InputRaySource {
@@ -33,20 +66,30 @@ enum class InputRaySource {
 
 enum class DeviceKind(
     val wireKey: String,
-    val displayLabel: String,
+    val displayLabelEn: String,
+    val displayLabelZh: String,
     val badgeCode: String,
 ) {
-    WORKSTATION("workstation", "Workstation", "WS-01"),
-    MEDIA("media", "Media Console", "MD-02"),
-    SMART_NODE("smart_node", "Smart Node", "SN-03"),
-    CAMERA("camera", "Security Feed", "CAM-04");
+    WORKSTATION("workstation", "Workstation", "工作站", "WS"),
+    TV_DISPLAY("tv", "Display / TV", "电视与屏幕", "TV"),
+    MEDIA("media", "Media & Audio", "影音扬声器", "AUD"),
+    SMART_NODE("smart_node", "Smart Home", "智能家居", "IOT"),
+    CAMERA("camera", "CCTV / Camera", "监控摄像头", "CAM"),
+    COMPUTE("compute", "Compute / SSH", "算力节点", "SSH"),
+    GAZEDROP_PEER("gazedrop_peer", "GazeDrop Peer", "三体投送节点", "GZD");
+
+    fun displayLabel(lang: AppLanguage): String =
+        if (lang == AppLanguage.ZH_CN) displayLabelZh else displayLabelEn
 
     companion object {
-        fun fromWire(value: String?): DeviceKind = when (value?.lowercase()) {
-            "workstation", "mac", "pc" -> WORKSTATION
-            "media", "media_console", "console" -> MEDIA
-            "smart_node", "lighting", "iot" -> SMART_NODE
-            "camera", "security_feed", "security" -> CAMERA
+        fun fromWire(value: String?): DeviceKind = when (value?.lowercase()?.trim()) {
+            "workstation", "mac", "pc", "host", "desktop", "laptop" -> WORKSTATION
+            "display", "tv", "smart_tv", "monitor", "webos", "tizen", "airplay_tv" -> TV_DISPLAY
+            "media", "media_console", "console", "speaker", "soundbar", "chromecast", "airplay" -> MEDIA
+            "smart_node", "lighting", "light", "iot", "switch", "climate", "lock", "matter", "miio", "homeassistant", "hub" -> SMART_NODE
+            "camera", "security_feed", "security", "cctv", "onvif", "rtsp" -> CAMERA
+            "compute", "ssh", "adb", "server", "docker", "wol" -> COMPUTE
+            "gazedrop", "gazedrop_peer", "peer" -> GAZEDROP_PEER
             else -> SMART_NODE
         }
     }
@@ -69,22 +112,49 @@ enum class OpticsSfxCue {
     ACTION_REJECTED,
 }
 
+enum class VideoPlaybackBackend {
+    MEDIA3_RTSP,
+    MEDIA3_HLS,
+    MJPEG_FALLBACK,
+    DIAGNOSTIC_IDLE,
+}
+
+enum class ProtocolHubKind(val wireId: String) {
+    HOME_ASSISTANT("home-assistant"),
+    MATTER("matter"),
+    MI_HOME("miio"),
+    ONVIF_CAMERA("onvif"),
+    SMART_TV("tv"),
+    COMPUTE("compute"),
+}
+
 @Serializable
 data class HealthResponse(
     val status: String = "ok",
     val ok: Boolean = true,
     val service: String = "netdeck-bridge",
-    val version: String = "0.1.0",
-    val mode: String = "demo",
+    val version: String = "0.2.0",
+    val mode: String = "live",
     @SerialName("pair_required") val pairRequired: Boolean = true,
-    @SerialName("demo_pair_code") val demoPairCode: String? = null,
+    @SerialName("auto_pair_available") val autoPairAvailable: Boolean = false,
+    @SerialName("bridge_id") val bridgeId: String = "",
+    @SerialName("hostname") val hostName: String = "",
     @SerialName("devices_count") val devicesCount: Int = 0,
+    @SerialName("live_ready_count") val liveReadyCount: Int = 0,
+    @SerialName("pairing_required_count") val pairingRequiredCount: Int = 0,
     @SerialName("ws_path") val wsPath: String = "/ws/telemetry",
+    @SerialName("discovery_path") val discoveryPath: String = "/api/v1/discovery/scan",
 )
 
 @Serializable
 data class PairClaimRequest(
-    val code: String,
+    val code: String = "",
+    @SerialName("client_name") val clientName: String = "NetSight-MR-Android",
+    val platform: String = "pico-os-6",
+)
+
+@Serializable
+data class PairAutoRequest(
     @SerialName("client_name") val clientName: String = "NetSight-MR-Android",
     val platform: String = "pico-os-6",
 )
@@ -95,6 +165,7 @@ data class PairClaimResponse(
     @SerialName("expires_at") val expiresAt: String = "",
     val scopes: List<String> = emptyList(),
     @SerialName("session_id") val sessionId: String = "",
+    @SerialName("auto_paired") val autoPaired: Boolean = false,
 )
 
 @Serializable
@@ -111,17 +182,26 @@ data class RamBudget(
 
 @Serializable
 data class HostTelemetry(
+    @SerialName("has_live_telemetry") val hasLiveTelemetry: Boolean = false,
+    @SerialName("hostname") val hostName: String = "",
+    val model: String = "",
+    val os: String = "",
     @SerialName("cpu_percent") val cpuPercent: Float = 0f,
+    @SerialName("load_avg_1m") val loadAvg1m: Float? = null,
     @SerialName("ram_percent") val ramPercent: Float = 0f,
     @SerialName("ram_used_gb") val ramUsedGb: Float = 0f,
-    @SerialName("ram_total_gb") val ramTotalGb: Float = 32f,
-    @SerialName("gpu_percent") val gpuPercent: Float = 0f,
-    @SerialName("thermal_c") val thermalC: Float = 42f,
-    @SerialName("thermal_state") val thermalState: String = "nominal",
-    @SerialName("active_app") val activeApp: String = "Terminal",
-    @SerialName("active_track") val activeTrack: String = "Nocturne Telemetry",
-    @SerialName("media_playing") val mediaPlaying: Boolean = true,
-    @SerialName("display_brightness") val displayBrightness: Int = 78,
+    @SerialName("ram_total_gb") val ramTotalGb: Float = 0f,
+    @SerialName("gpu_percent") val gpuPercent: Float? = null,
+    @SerialName("gpu_available") val gpuAvailable: Boolean = false,
+    @SerialName("thermal_c") val thermalC: Float? = null,
+    @SerialName("thermal_available") val thermalAvailable: Boolean = false,
+    @SerialName("thermal_state") val thermalState: String = "",
+    @SerialName("active_app") val activeApp: String = "",
+    @SerialName("active_track") val activeTrack: String = "",
+    @SerialName("media_playing") val mediaPlaying: Boolean = false,
+    @SerialName("volume_percent") val volumePercent: Int? = null,
+    val muted: Boolean = false,
+    @SerialName("display_brightness") val displayBrightness: Int? = null,
     @SerialName("uptime_sec") val uptimeSec: Long = 0L,
 )
 
@@ -136,10 +216,14 @@ data class SignalActionSpec(
     @SerialName("cooldown_sec") val cooldownSec: Float = 4f,
     @SerialName("cooldown_remaining_ms") val cooldownRemainingMs: Long = 0L,
     @SerialName("requires_confirm") val requiresConfirm: Boolean = tier >= 3,
-    val handler: String = "sim",
+    @SerialName("hold_ms") val holdMs: Long = if (tier >= 3) HOLD_TO_BREACH_MS else 0L,
+    val handler: String = "bridge",
 ) {
     val isDestructive: Boolean
         get() = requiresConfirm || tier >= 3
+
+    val effectiveHoldMs: Long
+        get() = if (holdMs > 0L) holdMs else HOLD_TO_BREACH_MS
 
     val cooldownDurationMs: Long
         get() = (cooldownSec * 1000f).toLong().coerceAtLeast(500L)
@@ -148,7 +232,7 @@ data class SignalActionSpec(
         fun defaultTierLabel(tier: Int): String = when (tier) {
             1 -> "Tier-1 Recon"
             2 -> "Tier-2 Control"
-            else -> "Tier-3 System"
+            else -> "Tier-3 Breach"
         }
 
         fun defaultRamCost(tier: Int): Int = when (tier) {
@@ -166,17 +250,85 @@ data class DeviceNode(
     val kind: String,
     val subtitle: String = "",
     val status: String = "online",
-    @SerialName("signal_strength") val signalStrength: Int = 94,
-    @SerialName("latency_ms") val latencyMs: Int = 12,
-    @SerialName("stream_url") val streamUrl: String = "/stream/$id.mjpeg",
-    @SerialName("snapshot_url") val snapshotUrl: String = "/api/v1/devices/$id/snapshot.jpg",
+    @SerialName("onboarding_status") val onboardingStatusWire: String = "LIVE_READY",
+    @SerialName("pairing_hint") val pairingHint: String = "",
+    val protocol: String = "",
+    val protocols: List<String> = emptyList(),
+    val host: String = "",
+    val ip: String = "",
+    val port: Int = 0,
+    @SerialName("open_ports") val openPorts: List<Int> = emptyList(),
+    val mac: String = "",
+    val vendor: String = "",
+    val model: String = "",
+    val manufacturer: String = "",
+    val area: String = "",
+    @SerialName("signal_strength") val signalStrength: Int = 0,
+    @SerialName("latency_ms") val latencyMs: Int = 0,
+    @SerialName("stream_url") val streamUrl: String = "",
+    @SerialName("rtsp_url") val rtspUrl: String? = null,
+    @SerialName("hls_url") val hlsUrl: String? = null,
+    @SerialName("whep_url") val whepUrl: String? = null,
+    @SerialName("snapshot_url") val snapshotUrl: String = "",
+    @SerialName("has_video") val hasVideo: Boolean = false,
+    val source: String = "bridge",
     val state: Map<String, String> = emptyMap(),
     val metrics: Map<String, String> = emptyMap(),
     val actions: List<SignalActionSpec> = emptyList(),
+    val anchor: SpatialDeviceAnchorWire? = null,
 ) {
     val deviceKind: DeviceKind
         get() = DeviceKind.fromWire(kind)
+
+    val onboardingStatus: OnboardingStatus
+        get() = OnboardingStatus.fromWire(onboardingStatusWire)
+
+    val effectiveHost: String
+        get() = ip.ifBlank { host }
+
+    val supportsVideoFeed: Boolean
+        get() = hasVideo ||
+            !rtspUrl.isNullOrBlank() ||
+            !hlsUrl.isNullOrBlank() ||
+            streamUrl.isNotBlank()
+
+    /**
+     * Enables seamless Kiroshi handoff from a scanned workstation/Mac/headset/GazeDrop peer
+     * straight into GazeDrop XR (`gazedrop://beam?...`).
+     */
+    val canHandOffToGazeDrop: Boolean
+        get() = effectiveHost.isNotBlank() && (
+            deviceKind == DeviceKind.WORKSTATION ||
+                deviceKind == DeviceKind.COMPUTE ||
+                deviceKind == DeviceKind.GAZEDROP_PEER ||
+                protocol.equals("gazedrop", ignoreCase = true) ||
+                protocol.equals("macos", ignoreCase = true) ||
+                protocol.equals("ssh", ignoreCase = true) ||
+                protocol.equals("adb", ignoreCase = true)
+            )
+
+    fun buildGazeDropDeepLink(): String {
+        val encPeer = URLEncoder.encode(id, "UTF-8")
+        val encHost = URLEncoder.encode(effectiveHost, "UTF-8")
+        val encName = URLEncoder.encode(name, "UTF-8")
+        val encKind = URLEncoder.encode(deviceKind.wireKey, "UTF-8")
+        val portPart = if (port > 0) "&port=$port" else ""
+        return "gazedrop://beam?peer=$encPeer&host=$encHost&name=$encName&kind=$encKind$portPart"
+    }
 }
+
+@Serializable
+data class SpatialDeviceAnchorWire(
+    @SerialName("device_id") val deviceId: String = "",
+    @SerialName("world_anchor_uuid") val worldAnchorUuid: String = "",
+    val label: String = "",
+    val kind: String = "",
+    @SerialName("world_x") val worldX: Float = 0f,
+    @SerialName("world_y") val worldY: Float = 1.25f,
+    @SerialName("world_z") val worldZ: Float = -1.65f,
+    @SerialName("viewport_x") val viewportX: Float = 0.5f,
+    @SerialName("viewport_y") val viewportY: Float = 0.5f,
+)
 
 @Serializable
 data class ActionEvent(
@@ -203,7 +355,7 @@ data class ActionConfirmResponse(
     @SerialName("expires_at") val expiresAt: String = "",
     @SerialName("device_id") val deviceId: String = "",
     @SerialName("action_id") val actionId: String = "",
-    @SerialName("hold_ms") val holdMs: Long = 1200L,
+    @SerialName("hold_ms") val holdMs: Long = HOLD_TO_BREACH_MS,
 )
 
 @Serializable
@@ -229,6 +381,7 @@ data class ActionExecuteResult(
     val output: String = "",
     val errorCode: String? = null,
     val confirmToken: String? = null,
+    val holdMs: Long = HOLD_TO_BREACH_MS,
     val updatedDevice: DeviceNode? = null,
     val timestamp: String = "",
 )
@@ -236,17 +389,50 @@ data class ActionExecuteResult(
 data class TelemetrySnapshot(
     val type: String = "telemetry",
     val seq: Long = 0L,
-    val mode: String = "demo",
+    val mode: String = "live",
     val timestamp: String = "",
     val host: HostTelemetry = HostTelemetry(),
     val ramBudget: RamBudget = RamBudget(),
     val devices: List<DeviceNode> = emptyList(),
     val recentEvents: List<ActionEvent> = emptyList(),
     val actionEvent: ActionEvent? = null,
+    val updatedDevice: DeviceNode? = null,
+)
+
+data class DiscoveryScanResult(
+    val devices: List<DeviceNode> = emptyList(),
+    val scannedAt: String = "",
+    val durationMs: Long = 0L,
+    val liveReadyCount: Int = 0,
+    val pairingRequiredCount: Int = 0,
+    val configuredCount: Int = 0,
+)
+
+data class ProtocolHubSummary(
+    val homeAssistantConfigured: Boolean = false,
+    val homeAssistantConnected: Boolean = false,
+    val homeAssistantUrl: String = "",
+    val homeAssistantEntities: Int = 0,
+    val homeAssistantError: String = "",
+    val matterConfigured: Boolean = false,
+    val matterConnected: Boolean = false,
+    val matterWsUrl: String = "",
+    val matterNodes: Int = 0,
+    val matterError: String = "",
+    val miioCount: Int = 0,
+    val onvifCount: Int = 0,
+    val smartTvCount: Int = 0,
+    val computeCount: Int = 0,
+)
+
+data class ProtocolHubConfigResult(
+    val ok: Boolean,
+    val kind: ProtocolHubKind,
+    val message: String,
 )
 
 /**
- * Spatial placement of a physical device in both normalized MR viewport space (0..1)
+ * Spatial placement of a physical device in normalized MR viewport space (0..1)
  * and real-world 3D coordinates (meters, right-handed PICO OS 6 Stage coordinates).
  */
 data class SpatialDeviceAnchor(
@@ -267,14 +453,23 @@ data class PendingConfirmation(
     val deviceName: String,
     val action: SignalActionSpec,
     val confirmToken: String,
-    val holdMs: Long = 1200L,
+    val holdMs: Long = HOLD_TO_BREACH_MS,
+    val holdProgress: Float = 0f,
+    val holdActive: Boolean = false,
+    val holdSource: String = "",
 )
 
 data class DiscoveredBridge(
     val serviceName: String,
     val host: String,
     val port: Int,
+    val isLoopback: Boolean = false,
+    val autoPairAvailable: Boolean = false,
+    val version: String = "",
+    val devicesCount: Int = 0,
 ) {
     val baseUrl: String
         get() = "http://$host:$port"
 }
+
+const val HOLD_TO_BREACH_MS = 1500L

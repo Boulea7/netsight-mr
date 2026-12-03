@@ -1,8 +1,9 @@
 import type { ActionEvent, DeviceNode, HostTelemetry, RamBudget } from '../protocol/types'
+import { useI18n } from '../i18n'
 
 interface SignalLogViewProps {
   events: ActionEvent[]
-  host: HostTelemetry
+  host: HostTelemetry | null
   devices: DeviceNode[]
   ram: RamBudget
   onReturnToStage: (deviceId?: string) => void
@@ -15,52 +16,72 @@ export function SignalLogView({
   ram,
   onReturnToStage,
 }: SignalLogViewProps) {
+  const { t } = useI18n()
+
+  const gpuDisplay =
+    host && host.gpu_available && host.gpu_percent !== null
+      ? `${host.gpu_percent.toFixed(1)}%`
+      : t('metricUnavailable')
+
+  const thermalLine = !host
+    ? t('logHostAwaiting')
+    : host.thermal_available && host.thermal_c !== null
+      ? t('logHostThermal', { temp: `${host.thermal_c.toFixed(1)}°C`, state: host.thermal_state })
+      : t('logHostThermalNa')
+
   return (
     <section className="overlay-panel glass-hud" data-testid="signals-log-view" enable-xr>
       <div className="panel-header">
         <div>
-          <div className="deck-eyebrow">TELEMETRY & SIGNAL ARCHIVE</div>
-          <h1 className="panel-title">Signal Execution Log</h1>
+          <div className="deck-eyebrow">{t('logEyebrow')}</div>
+          <h1 className="panel-title">{t('logTitle')}</h1>
         </div>
         <button
           type="button"
           className="spatial-cta-btn"
           onClick={() => onReturnToStage()}
         >
-          Return to Stage
+          {t('logReturnStage')}
         </button>
       </div>
 
       <div className="telemetry-summary-grid">
         <div className="telemetry-tile">
-          <span className="tile-label">HOST CPU / GPU</span>
+          <span className="tile-label">{t('logHostCpuGpu')}</span>
           <strong className="tile-value">
-            {host.cpu_percent.toFixed(1)}% / {host.gpu_percent.toFixed(1)}%
+            {host ? `${host.cpu_percent.toFixed(1)}% / ${gpuDisplay}` : t('metricUnavailable')}
           </strong>
-          <span className="tile-sub">{host.active_app}</span>
+          <span className="tile-sub">
+            {host ? host.active_app || host.hostname || host.os || t('metricUnavailable') : t('logHostAwaiting')}
+          </span>
         </div>
 
         <div className="telemetry-tile">
-          <span className="tile-label">HOST MEMORY</span>
+          <span className="tile-label">{t('logHostMemory')}</span>
           <strong className="tile-value">
-            {host.ram_used_gb.toFixed(1)} / {host.ram_total_gb.toFixed(0)} GB
+            {host
+              ? `${host.ram_used_gb.toFixed(1)} / ${host.ram_total_gb.toFixed(0)} GB`
+              : t('metricUnavailable')}
           </strong>
-          <span className="tile-sub">Thermal {host.thermal_c.toFixed(1)}°C · {host.thermal_state}</span>
+          <span className="tile-sub">{thermalLine}</span>
         </div>
 
         <div className="telemetry-tile">
-          <span className="tile-label">CYBERDECK RAM</span>
+          <span className="tile-label">{t('logCyberdeckRam')}</span>
           <strong className="tile-value">
             {ram.available_int} / {ram.max} RAM
           </strong>
-          <span className="tile-sub">+{ram.recharge_per_sec.toFixed(1)} RAM/s · {devices.length} active nodes</span>
+          <span className="tile-sub">
+            {t('ramRechargeUnit', { rate: ram.recharge_per_sec.toFixed(1) })} ·{' '}
+            {t('logActiveNodes', { count: devices.length })}
+          </span>
         </div>
       </div>
 
       <div className="events-list">
         {events.length === 0 ? (
           <div className="empty-state-card">
-            <p>No Signal Actions dispatched yet. Lock onto any spatial node on the Stage to execute Recon, Control, or System quickhacks.</p>
+            <p>{t('logEmpty')}</p>
           </div>
         ) : (
           events.map((evt) => (
@@ -82,7 +103,7 @@ export function SignalLogView({
                   className="spatial-secondary-btn"
                   onClick={() => onReturnToStage(evt.device_id)}
                 >
-                  Lock
+                  {t('logLockBtn')}
                 </button>
               </div>
             </article>

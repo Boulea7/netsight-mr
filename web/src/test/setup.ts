@@ -9,35 +9,33 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
   globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver
 }
 
-// Provide a lightweight stubbed 2D canvas context in jsdom
-if (typeof HTMLCanvasElement !== 'undefined') {
-  const noop = () => {}
-  const fakeGrad = { addColorStop: noop }
-  const fakeCtx = {
-    save: noop,
-    restore: noop,
-    fillRect: noop,
-    strokeRect: noop,
-    clearRect: noop,
-    beginPath: noop,
-    closePath: noop,
-    moveTo: noop,
-    lineTo: noop,
-    arc: noop,
-    stroke: noop,
-    fill: noop,
-    fillText: noop,
-    createLinearGradient: () => fakeGrad,
-    createRadialGradient: () => fakeGrad,
-    fillStyle: '',
-    strokeStyle: '',
-    lineWidth: 1,
-    globalAlpha: 1,
-    font: '',
-    textAlign: 'left',
+// Node 25+ exposes a partial global localStorage without --localstorage-file;
+// provide a spec-compliant in-memory Storage in the Vitest test environment.
+if (typeof globalThis.localStorage?.getItem !== 'function') {
+  const store = new Map<string, string>()
+  const memoryStorage: Storage = {
+    get length() {
+      return store.size
+    },
+    clear() {
+      store.clear()
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null
+    },
+    removeItem(key: string) {
+      store.delete(key)
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value))
+    },
   }
-  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+  Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
-    value: () => fakeCtx,
+    writable: true,
+    value: memoryStorage,
   })
 }

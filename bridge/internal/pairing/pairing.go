@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Boulea7/netsight-mr/bridge/internal/store"
 )
 
 var (
@@ -27,6 +30,7 @@ var DefaultScopes = []string{
 	"telemetry:read",
 	"stream:read",
 	"actions:execute",
+	"config:write",
 }
 
 // Session represents an authenticated client session bound to a scoped Bearer token.
@@ -59,12 +63,15 @@ type Options struct {
 	MaxFailedTries int
 	FailWindow     time.Duration
 	Now            func() time.Time
+	Store          *store.Store
 }
 
-// Manager issues ephemeral 6-digit pairing codes, scoped Bearer tokens, and Tier-3 confirm tokens.
+// Manager issues ephemeral 6-digit pairing codes, loopback auto-pair sessions,
+// persistent scoped Bearer tokens, and Tier-3 confirm tokens (1500ms hold).
 type Manager struct {
 	mu             sync.Mutex
 	now            func() time.Time
+	store          *store.Store
 	code           string
 	fixedCode      bool
 	codeExpiresAt  time.Time
@@ -78,7 +85,7 @@ type Manager struct {
 	confirms       map[string]*ConfirmChallenge
 }
 
-// NewManager creates a Pairing Manager with a fresh cryptographic 6-digit code unless FixedCode is set.
+// NewManager creates a Pairing Manager and restores any unexpired persisted sessions.
 func NewManager(opts Options) (*Manager, error) {
 	nowFn := opts.Now
 	if nowFn == nil {
@@ -88,7 +95,7 @@ func NewManager(opts Options) (*Manager, error) {
 		opts.CodeTTL = 10 * time.Minute
 	}
 	if opts.SessionTTL <= 0 {
-		opts.SessionTTL = 8 * time.Hour
+		opts.SessionTTL = 7 * 24 * time.Hour
 	}
 	if opts.ConfirmTTL <= 0 {
 		opts.ConfirmTTL = 30 * time.Second
@@ -102,6 +109,7 @@ func NewManager(opts Options) (*Manager, error) {
 
 	m := &Manager{
 		now:            nowFn,
+		store:          opts.Store,
 		codeTTL:        opts.CodeTTL,
 		sessionTTL:     opts.SessionTTL,
 		confirmTTL:     opts.ConfirmTTL,
@@ -126,6 +134,24 @@ func NewManager(opts Options) (*Manager, error) {
 		m.code = code
 		m.codeExpiresAt = nowFn().Add(m.codeTTL)
 	}
+
+	if opts.Store != nil {
+		for _, ps := range opts.Store.Sessions() {
+			if ps.ExpiresAt.After(nowFn()) {
+				cp := &Session{
+					ID:         ps.ID,
+					Token:      ps.Token,
+					ClientName: ps.ClientName,
+					Platform:   ps.Platform,
+					Scopes:     append([]string(nil), ps.Scopes...),
+					CreatedAt:  ps.CreatedAt,
+					ExpiresAt:  ps.ExpiresAt,
+				}
+				m.sessions[cp.Token] = cp
+			}
+		}
+	}
+
 	return m, nil
 }
 
@@ -160,11 +186,7 @@ func (m *Manager) Claim(code, clientName, platform string) (*Session, error) {
 	if len(m.failedAttempts) >= m.maxFailedTries {
 		return nil, ErrRateLimited
 	}
-
-	if !m.fixedCode && now.After(m.codeExpiresAt) {
-		return nil, ErrCodeExpired
-	}
-	if m.fixedCode && now.After(m.codeExpiresAt) {
+	if now.After(m.codeExpiresAt) {
 		return nil, ErrCodeExpired
 	}
 
@@ -173,7 +195,18 @@ func (m *Manager) Claim(code, clientName, platform string) (*Session, error) {
 		m.failedAttempts = append(m.failedAttempts, now)
 		return nil, ErrInvalidCode
 	}
+	return m.mintSessionLocked(now, clientName, platform)
+}
 
+// AutoClaimLoopback issues a scoped Bearer session strictly for loopback-verified callers
+// (e.g. PICO Space Pro over `adb reverse tcp:9477 tcp:9477` or local Web UI on 127.0.0.1).
+func (m *Manager) AutoClaimLoopback(clientName, platform string) (*Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mintSessionLocked(m.now(), clientName, platform)
+}
+
+func (m *Manager) mintSessionLocked(now time.Time, clientName, platform string) (*Session, error) {
 	tok, err := randomToken("nsb_", 32)
 	if err != nil {
 		return nil, err
@@ -201,6 +234,17 @@ func (m *Manager) Claim(code, clientName, platform string) (*Session, error) {
 		ExpiresAt:  now.Add(m.sessionTTL),
 	}
 	m.sessions[tok] = sess
+	if m.store != nil {
+		_ = m.store.SaveSession(store.PersistedSession{
+			ID:         sess.ID,
+			Token:      sess.Token,
+			ClientName: sess.ClientName,
+			Platform:   sess.Platform,
+			Scopes:     append([]string(nil), sess.Scopes...),
+			CreatedAt:  sess.CreatedAt,
+			ExpiresAt:  sess.ExpiresAt,
+		})
+	}
 	return sess, nil
 }
 
@@ -217,6 +261,9 @@ func (m *Manager) ValidateToken(token string) (*Session, bool) {
 	}
 	if m.now().After(sess.ExpiresAt) {
 		delete(m.sessions, token)
+		if m.store != nil {
+			_ = m.store.DeleteSession(token)
+		}
 		return nil, false
 	}
 	return sess, true
@@ -240,9 +287,12 @@ func (m *Manager) RevokeToken(token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.sessions, token)
+	if m.store != nil {
+		_ = m.store.DeleteSession(token)
+	}
 }
 
-// IssueConfirmToken creates a single-use short-lived Tier-3 confirmation token bound to session+device+action.
+// IssueConfirmToken creates a single-use short-lived Tier-3 confirmation token (1500ms hold).
 func (m *Manager) IssueConfirmToken(sessionID, deviceID, actionID string) (*ConfirmChallenge, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -260,7 +310,7 @@ func (m *Manager) IssueConfirmToken(sessionID, deviceID, actionID string) (*Conf
 		DeviceID:  deviceID,
 		ActionID:  actionID,
 		ExpiresAt: now.Add(m.confirmTTL),
-		HoldMS:    1200,
+		HoldMS:    1500,
 	}
 	m.confirms[tok] = ch
 	return ch, nil
@@ -288,6 +338,19 @@ func (m *Manager) ConsumeConfirmToken(token, sessionID, deviceID, actionID strin
 	}
 	delete(m.confirms, token)
 	return true
+}
+
+// IsLoopbackRequest reports whether an HTTP request originates directly from local loopback (127.0.0.1 / ::1).
+func IsLoopbackRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	return ip != nil && ip.IsLoopback()
 }
 
 func (m *Manager) matchConfirmLocked(token, sessionID, deviceID, actionID string) bool {

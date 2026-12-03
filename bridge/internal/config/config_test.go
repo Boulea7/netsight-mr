@@ -21,27 +21,43 @@ func TestLoadExampleConfig(t *testing.T) {
 	if cfg.RAMBudget.Max != 12 {
 		t.Fatalf("expected ram_budget.max 12, got %d", cfg.RAMBudget.Max)
 	}
-	if len(cfg.Devices) != 4 {
-		t.Fatalf("expected 4 canonical devices, got %d", len(cfg.Devices))
-	}
-
-	wantIDs := []string{"workstation-mac", "console-deck", "room-lighting", "camera-uplink"}
-	for i, id := range wantIDs {
-		if cfg.Devices[i].ID != id {
-			t.Fatalf("device[%d]: want %q, got %q", i, id, cfg.Devices[i].ID)
-		}
-		if len(cfg.Devices[i].Actions) == 0 {
-			t.Fatalf("device %q has no actions", id)
-		}
+	if len(cfg.Devices) < 1 || cfg.Devices[0].ID != "local-host" {
+		t.Fatalf("expected local-host in example config, got %+v", cfg.Devices)
 	}
 }
 
-func TestValidateRejectsUnsafeConfigs(t *testing.T) {
+func TestDefaultLiveConfigHasZeroFakeDevices(t *testing.T) {
+	cfg := DefaultLiveConfig()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("DefaultLiveConfig failed validation: %v", err)
+	}
+	if len(cfg.Devices) != 0 {
+		t.Fatalf("DefaultLiveConfig must contain 0 synthetic devices, got %d", len(cfg.Devices))
+	}
+}
+
+func TestValidateRejectsUnsafeAndSimGridConfigs(t *testing.T) {
 	tests := []struct {
 		name    string
 		yaml    string
 		wantErr string
 	}{
+		{
+			name: "simgrid_handler_removed_and_rejected",
+			yaml: `
+devices:
+  - id: dev1
+    name: Dev 1
+    kind: workstation
+    actions:
+      - id: fake
+        label: Fake
+        tier: 1
+        ram_cost: 2
+        handler: simgrid
+`,
+			wantErr: "unsupported handler",
+		},
 		{
 			name: "tier3_missing_confirm",
 			yaml: `
@@ -55,7 +71,7 @@ devices:
         tier: 3
         ram_cost: 6
         requires_confirm: false
-        handler: simgrid
+        handler: local_host
 `,
 			wantErr: "MUST set requires_confirm: true",
 		},
@@ -74,7 +90,7 @@ devices:
         requires_confirm: true
         handler: shell
         command: rm
-        args: ["-rf", "/tmp/foo"]
+        args: ["-f", "/tmp/foo"]
 `,
 			wantErr: "forbidden by safety policy",
 		},
@@ -119,16 +135,6 @@ devices:
 server:
   listen: ":9477"
   bogus_option: true
-devices:
-  - id: dev1
-    name: Dev 1
-    kind: workstation
-    actions:
-      - id: recon
-        label: Recon
-        tier: 1
-        ram_cost: 2
-        handler: telemetry
 `,
 			wantErr: "unknown field",
 		},
@@ -168,10 +174,10 @@ func TestValidateAllowsSafeRTSPAndCustomAdapter(t *testing.T) {
 	RegisterAllowedHandler("custom-mqtt")
 	raw := `
 devices:
-  - id: camera-uplink
-    name: "Camera Uplink"
+  - id: camera-rtsp
+    name: "RTSP Camera"
     kind: camera
-    stream_source: "rtsp://localhost:8554/demo-cam"
+    stream_source: "rtsp://localhost:8554/live"
     actions:
       - id: mqtt-ping
         label: "MQTT Ping"
@@ -184,7 +190,7 @@ devices:
 	if err != nil {
 		t.Fatalf("expected valid config, got error: %v", err)
 	}
-	if cfg.Devices[0].StreamSource != "rtsp://localhost:8554/demo-cam" {
+	if cfg.Devices[0].StreamSource != "rtsp://localhost:8554/live" {
 		t.Fatalf("unexpected stream_source: %q", cfg.Devices[0].StreamSource)
 	}
 	if len(cfg.Devices[0].Actions[0].Args) != 2 {

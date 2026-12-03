@@ -13,8 +13,16 @@
         android:name="android.hardware.vr.headtracking"
         android:required="false"
         android:version="1" />
+    <!-- Allow resolving GazeDrop XR deep links (`gazedrop://beam?...`) on Android 11+ -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="gazedrop" />
+        </intent>
+    </queries>
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_spatial_launcher"
         android:label="@string/app_name"
         android:name=".platform.SpatialApplication"

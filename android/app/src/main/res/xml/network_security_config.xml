@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Allow local LAN netdeck-bridge HTTP/WS/MJPEG sessions while keeping public internet TLS strict by default -->
-    <base-config cleartextTrafficPermitted="true" />
+    <!-- Deny global cleartext traffic; permit loopback cleartext only for local companion tunnel -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">::1</domain>
+    </domain-config>
 </network-security-config>

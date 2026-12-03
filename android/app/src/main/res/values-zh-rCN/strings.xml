@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NetSight MR 智视扫描</string>
+    <string name="nav_optics">义眼扫描</string>
+    <string name="nav_wizard">联机引导</string>
+    <string name="nav_anchors">空间锚点</string>
+
+    <string name="wizard_title">岐路司四步真实联机向导</string>
+    <string name="wizard_subtitle">零模拟假设备 · 自动扫描局域网真实硬件并绑定空间锚点</string>
+    <string name="stage0_title">阶段 0 · 局域网实时雷达</string>
+    <string name="stage0_subtitle">实时 NsdManager 与 Mac 伴侣桥自动探测（0–3 秒），零模拟假设备。</string>
+    <string name="stage1_title">阶段 1 · Mac 伴侣桥一键配对</string>
+    <string name="stage1_subtitle">一键自动配对，加密持久化会话令牌并支持断线指数退避自动重连。</string>
+    <string name="stage2_title">阶段 2 · 多协议中枢接入</string>
+    <string name="stage2_subtitle">接入真实 Home Assistant、Matter (:5580)、米家、ONVIF 监控、智能电视与 SSH/ADB 主机。</string>
+    <string name="stage3_title">阶段 3 · 钉入现实空间</string>
+    <string name="stage3_subtitle">注视真实摄像头、电视、显示器或灯光，捏合即可永久绑定 3D 岐路司空间标签。</string>
+
+    <string name="hub_ha_title">Home Assistant 智能中枢</string>
+    <string name="hub_matter_title">Matter 协议网关 (:5580)</string>
+    <string name="hub_miio_title">米家 / miIO 局域网设备</string>
+    <string name="hub_onvif_title">ONVIF / RTSP 实时监控</string>
+    <string name="hub_tv_title">智能电视与投屏设备</string>
+    <string name="hub_compute_title">SSH / ADB / WoL 算力主机</string>
+    <string name="hub_save_connect">保存并接入</string>
+
+    <string name="status_live_ready">实时就绪</string>
+    <string name="status_pairing_required">待配对</string>
+    <string name="status_configured">已配置</string>
+    <string name="bridge_auto_pair">一键自动配对本机伴侣桥</string>
+    <string name="bridge_probe">探测健康状态</string>
+    <string name="bridge_pair_connect">配对并建立长连接</string>
+
+    <string name="hud_deck_standby">快速破译面板待命</string>
+    <string name="hud_ram_budget">神经接入 RAM 预算</string>
+    <string name="hold_to_breach">长按捏合 1.5 秒破译</string>
+    <string name="hold_to_breach_charging">正在破译安全锁...</string>
+    <string name="hold_to_breach_abort">取消中止</string>
+
+    <string name="gazedrop_beam">投送至 GazeDrop XR</string>
+    <string name="video_window_title">岐路司硬件解码悬浮视窗</string>
+    <string name="video_backend_rtsp">MEDIA3 RTSP 硬解</string>
+    <string name="video_backend_hls">MEDIA3 HLS 硬解</string>
+    <string name="video_backend_mjpeg">MJPEG 实时流</string>
+    <string name="diagnostic_no_stream">岐路司光学诊断 · 无实时视频流</string>
+    <string name="diagnostic_configure_cta">去阶段 2 配置协议凭证</string>
+    <string name="anchors_empty">尚未发现可锚定设备，请先在阶段 0 扫描局域网。</string>
+    <string name="full_space_stage">全空间 MR 透视</string>
+</resources>

@@ -2,15 +2,57 @@ export type AestheticTheme = 'cyber-optics' | 'ctos-minimal'
 
 export type RailView = 'stage' | 'signals' | 'bridge'
 
-export type ConnectionMode = 'simgrid' | 'bridge'
+export type OnboardingStage = 0 | 1 | 2 | 3
 
-export type DeviceKind = 'workstation' | 'media' | 'smart_node' | 'camera'
+export type BridgeLinkState =
+  | 'probing'
+  | 'unpaired'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
 
-export type DeviceStatus = 'online' | 'dimmed' | 'isolated' | 'alert'
+export type DeviceKind =
+  | 'workstation'
+  | 'media'
+  | 'tv'
+  | 'speaker'
+  | 'smart_node'
+  | 'camera'
+  | 'hub'
+  | 'compute'
+
+export type DeviceStatus =
+  | 'online'
+  | 'offline'
+  | 'pairing_required'
+  | 'configured'
+  | 'dimmed'
+  | 'isolated'
+  | 'alert'
+
+export type OnboardingStatus = 'LIVE_READY' | 'PAIRING_REQUIRED' | 'CONFIGURED'
 
 export type ActionTier = 1 | 2 | 3
 
 export type AcquisitionPhase = 'SCANNING' | 'ACQUIRING' | 'LOCKED' | 'DECK_OPEN'
+
+export interface SpatialAnchor {
+  device_id: string
+  world_anchor_uuid: string
+  label: string
+  kind: DeviceKind | string
+  world_x: number
+  world_y: number
+  world_z: number
+  qx?: number
+  qy?: number
+  qz?: number
+  qw?: number
+  viewport_x?: number
+  viewport_y?: number
+  room_id?: string
+  updated_at?: string
+}
 
 export interface SignalAction {
   id: string
@@ -22,6 +64,7 @@ export interface SignalAction {
   cooldown_sec: number
   cooldown_remaining_ms: number
   requires_confirm: boolean
+  hold_ms: number
   handler?: string
 }
 
@@ -58,13 +101,34 @@ export interface DeviceNode {
   kind: DeviceKind
   subtitle: string
   status: DeviceStatus
+  onboarding_status: OnboardingStatus
+  pairing_hint?: string
+  protocol: string
+  protocols: string[]
+  host?: string
+  ip?: string
+  port?: number
+  open_ports?: number[]
+  mac?: string
+  vendor?: string
+  model?: string
+  manufacturer?: string
+  area?: string
   signal_strength: number
   latency_ms: number
+  has_video: boolean
   stream_url: string
   snapshot_url: string
+  rtsp_url?: string
+  hls_url?: string
+  whep_url?: string
+  sources?: string[]
   state: DeviceState
   metrics: DeviceMetrics
   actions: SignalAction[]
+  anchor: SpatialAnchor | null
+  discovered_at?: string
+  last_seen_at?: string
   /** Spatial room viewport normalized anchor coordinates (0..100%) */
   spatial: {
     xPct: number
@@ -82,18 +146,35 @@ export interface RamBudget {
   updated_at: string
 }
 
+export interface HostDisplayInfo {
+  id?: string
+  name?: string
+  width?: number
+  height?: number
+  primary?: boolean
+}
+
 export interface HostTelemetry {
+  hostname: string
+  model: string
+  os: string
   cpu_percent: number
+  load_avg_1m: number
   ram_percent: number
   ram_used_gb: number
   ram_total_gb: number
-  gpu_percent: number
-  thermal_c: number
-  thermal_state: 'nominal' | 'warm' | 'throttled'
+  gpu_percent: number | null
+  gpu_available: boolean
+  thermal_c: number | null
+  thermal_available: boolean
+  thermal_state: 'nominal' | 'warm' | 'throttled' | 'unknown'
   active_app: string
   active_track: string
   media_playing: boolean
-  display_brightness: number
+  volume_percent: number | null
+  muted: boolean
+  display_brightness: number | null
+  displays: HostDisplayInfo[]
   uptime_sec: number
 }
 
@@ -112,20 +193,45 @@ export interface ActionEvent {
 
 export interface HealthResponse {
   status: string
-  service?: string
+  ok: boolean
+  service: string
   version: string
-  mode: 'demo' | 'live'
+  mode: 'live'
   pair_required: boolean
-  demo_pair_code?: string
-  devices_count?: number
-  ws_path?: string
+  auto_pair_available: boolean
+  bridge_id?: string
+  hostname?: string
+  devices_count: number
+  live_ready_count: number
+  pairing_required_count: number
+  ws_path: string
+  discovery_path: string
 }
 
-export interface PairClaimResponse {
+export interface PairSessionResponse {
   token: string
   expires_at: string
   scopes: string[]
   session_id: string
+  mode?: 'live'
+  auto_paired?: boolean
+}
+
+export interface DiscoveryCounts {
+  total: number
+  live_ready: number
+  pairing_required: number
+  configured: number
+}
+
+export interface DiscoveryScanResponse {
+  ok: boolean
+  scan_id: string
+  scanning: boolean
+  scanned_at: string
+  duration_ms: number
+  counts: DiscoveryCounts
+  devices: DeviceNode[]
 }
 
 export interface ConfirmActionResponse {
@@ -152,25 +258,107 @@ export interface ExecuteActionResponse {
 }
 
 export interface DevicesResponse {
-  mode: 'demo' | 'live'
+  mode: 'live'
   timestamp: string
   ram_budget: RamBudget
   devices: DeviceNode[]
 }
 
+export interface HomeAssistantHubStatus {
+  configured: boolean
+  connected: boolean
+  url?: string
+  entity_count?: number
+  error?: string
+}
+
+export interface MatterHubStatus {
+  configured: boolean
+  connected: boolean
+  ws_url?: string
+  node_count?: number
+  error?: string
+}
+
+export interface MiIOHubDevice {
+  id: string
+  name: string
+  ip: string
+  model?: string
+  updated_at?: string
+}
+
+export interface ONVIFHubCamera {
+  id: string
+  name: string
+  host: string
+  port?: number
+  xaddr?: string
+  username?: string
+  rtsp_url?: string
+  has_ptz?: boolean
+  updated_at?: string
+}
+
+export type SmartTVProtocol = 'webos' | 'tizen' | 'chromecast' | 'airplay'
+
+export interface SmartTVHubEntry {
+  id: string
+  name: string
+  protocol: SmartTVProtocol
+  host: string
+  port?: number
+  updated_at?: string
+}
+
+export type ComputeProtocol = 'ssh' | 'adb' | 'wol'
+
+export interface ComputeHubEntry {
+  id: string
+  name: string
+  protocol: ComputeProtocol
+  host: string
+  port?: number
+  user?: string
+  mac?: string
+  updated_at?: string
+}
+
+export interface HubsStatusResponse {
+  home_assistant: HomeAssistantHubStatus
+  matter: MatterHubStatus
+  miio_devices: MiIOHubDevice[]
+  onvif_cameras: ONVIFHubCamera[]
+  smart_tvs: SmartTVHubEntry[]
+  compute_hosts: ComputeHubEntry[]
+}
+
+export interface AnchorsResponse {
+  anchors: SpatialAnchor[]
+}
+
+export interface DeviceStateUpdate {
+  device_id: string
+  status?: DeviceStatus
+  onboarding_status?: OnboardingStatus
+  state?: DeviceState
+  metrics?: DeviceMetrics
+  device?: DeviceNode
+}
+
 export interface TelemetryPayload {
-  mode: 'demo' | 'live'
-  host: HostTelemetry
+  mode: 'live'
+  host: HostTelemetry | null
   ram_budget: RamBudget
   devices: DeviceNode[]
   recent_events?: ActionEvent[]
 }
 
 export interface TelemetryEnvelope {
-  type: 'telemetry' | 'action_event' | 'pong' | 'error'
+  type: 'telemetry' | 'action_event' | 'discovery_update' | 'device_state' | 'pong' | 'error'
   seq?: number
   timestamp: string
-  payload?: TelemetryPayload | ActionEvent | { message?: string; code?: string }
+  payload?: unknown
 }
 
 export interface BridgeErrorDetail {

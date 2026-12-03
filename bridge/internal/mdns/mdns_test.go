@@ -12,9 +12,9 @@ func TestBuildAnnouncementAndQueryMatching(t *testing.T) {
 		InstanceName: "NetDeck Bridge",
 		ServiceType:  "_netsight._tcp",
 		Domain:       "local",
-		HostName:     "netsight-demo",
+		HostName:     "netsight-host",
 		Port:         9477,
-		TXT:          []string{"version=0.1.0", "mode=demo", "ws=/ws/telemetry"},
+		TXT:          []string{"version=0.2.0", "mode=live", "ws=/ws/telemetry"},
 		// RFC 5737 TEST-NET-3 documentation IP (zero RFC1918/Tailscale leak)
 		IPs: []net.IP{net.IPv4(203, 0, 113, 10)},
 	}
@@ -34,7 +34,7 @@ func TestBuildAnnouncementAndQueryMatching(t *testing.T) {
 	if anCount != 5 {
 		t.Fatalf("expected 5 DNS answer records (2 PTR + SRV + TXT + A), got %d", anCount)
 	}
-	if !bytes.Contains(pkt, []byte("_netsight")) || !bytes.Contains(pkt, []byte("mode=demo")) {
+	if !bytes.Contains(pkt, []byte("_netsight")) || !bytes.Contains(pkt, []byte("mode=live")) {
 		t.Fatalf("announcement packet missing expected DNS-SD labels/TXT payload")
 	}
 
@@ -52,7 +52,7 @@ func TestBuildAnnouncementAndQueryMatching(t *testing.T) {
 		t.Fatalf("expected ShouldRespond=true for service enumeration query")
 	}
 
-	qHost, _ := BuildQueryPacket("netsight-demo.local.", dnsTypeA)
+	qHost, _ := BuildQueryPacket("netsight-host.local.", dnsTypeA)
 	if !ShouldRespond(qHost, cfg) {
 		t.Fatalf("expected ShouldRespond=true for host A query")
 	}

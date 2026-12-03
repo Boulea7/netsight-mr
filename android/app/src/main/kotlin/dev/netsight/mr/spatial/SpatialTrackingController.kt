@@ -13,6 +13,7 @@ import com.pico.spatial.tracking.eye.EyeTrackingProvider
 import com.pico.spatial.tracking.hand.HandTrackingProvider
 import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import dev.netsight.mr.model.DeviceKind
+import dev.netsight.mr.model.HOLD_TO_BREACH_MS
 import dev.netsight.mr.model.InputRaySource
 import dev.netsight.mr.model.SpatialDeviceAnchor
 import java.util.UUID
@@ -48,8 +49,7 @@ data class SpatialMlDetection(
 )
 
 /**
- * Extensible SpatialML (RelaxMR / LiteRT NPU) or Camera2 device detector hook.
- * Allows plugging in an on-device `.tflite` monitor/camera/speaker detector without changing HUD code.
+ * Extensible SpatialML / Camera2 physical device detector hook.
  */
 interface SpatialDeviceDetectorHook {
     val providerName: String
@@ -58,7 +58,7 @@ interface SpatialDeviceDetectorHook {
 }
 
 class SpatialMlRelaxMrStubDetector : SpatialDeviceDetectorHook {
-    override val providerName: String = "SpatialML LiteRT Hook (Ready)"
+    override val providerName: String = "SpatialML Hook (Ready)"
     override val isHardwareBacked: Boolean = false
 
     override fun pollDetections(): List<SpatialMlDetection> = emptyList()
@@ -68,18 +68,101 @@ data class SpatialTrackingTelemetry(
     val activeSource: InputRaySource = InputRaySource.POINTER,
     val activeRay: RayPose? = null,
     val pinchCommitted: Boolean = false,
+    val pinchStrength: Float = 0f,
     val controllerTriggerPressed: Boolean = false,
+    val controllerTriggerValue: Float = 0f,
     val controllerConnected: Boolean = false,
     val eyeTrackingActive: Boolean = false,
     val hmdTrackingActive: Boolean = false,
     val handTrackingActive: Boolean = false,
-    val detectorStatus: String = "SpatialML LiteRT Hook (Ready)",
+    val detectorStatus: String = "SpatialML Hook (Ready)",
+) {
+    val isPhysicalHoldEngaged: Boolean
+        get() = pinchCommitted || controllerTriggerPressed
+
+    val holdSourceLabel: String
+        get() = when {
+            pinchCommitted -> "HAND PINCH"
+            controllerTriggerPressed -> "CONTROLLER TRIGGER"
+            else -> ""
+        }
+}
+
+data class HoldToBreachSnapshot(
+    val isHolding: Boolean = false,
+    val elapsedMs: Long = 0L,
+    val targetMs: Long = HOLD_TO_BREACH_MS,
+    val progress: Float = 0f,
+    val completedThisTick: Boolean = false,
 )
 
 /**
- * Pure 3D ray-to-anchor angular intersection helper (JVM unit-testable!).
- * Finds the closest anchored physical device within [maxAngleDeg] of the user's Space Controller,
- * Eye Gaze, or Head Ray.
+ * Pure JVM deterministic 1.5s Hold-to-Breach gate tracker.
+ * Prevents accidental firing of confirm-tier quickhacks (`unlock`, `power off`, `SSH exec`, `isolate`)
+ * across PICO HandTracking pinch, Controller trigger, and direct Compose press-and-hold.
+ */
+class HoldToBreachTracker(
+    private var targetMs: Long = HOLD_TO_BREACH_MS,
+) {
+    private var elapsedMs: Long = 0L
+    private var holding: Boolean = false
+    private var latchedCompletion: Boolean = false
+
+    fun configure(durationMs: Long) {
+        targetMs = durationMs.coerceAtLeast(300L)
+        reset()
+    }
+
+    fun reset() {
+        elapsedMs = 0L
+        holding = false
+        latchedCompletion = false
+    }
+
+    fun tick(isPressed: Boolean, deltaMs: Long): HoldToBreachSnapshot {
+        val dt = deltaMs.coerceAtLeast(0L)
+        if (!isPressed) {
+            elapsedMs = 0L
+            holding = false
+            latchedCompletion = false
+            return HoldToBreachSnapshot(
+                isHolding = false,
+                elapsedMs = 0L,
+                targetMs = targetMs,
+                progress = 0f,
+                completedThisTick = false,
+            )
+        }
+
+        holding = true
+        if (latchedCompletion) {
+            return HoldToBreachSnapshot(
+                isHolding = true,
+                elapsedMs = targetMs,
+                targetMs = targetMs,
+                progress = 1f,
+                completedThisTick = false,
+            )
+        }
+
+        elapsedMs = (elapsedMs + dt).coerceAtMost(targetMs)
+        val progress = (elapsedMs.toFloat() / targetMs.toFloat()).coerceIn(0f, 1f)
+        val justCompleted = elapsedMs >= targetMs
+        if (justCompleted) {
+            latchedCompletion = true
+        }
+        return HoldToBreachSnapshot(
+            isHolding = true,
+            elapsedMs = elapsedMs,
+            targetMs = targetMs,
+            progress = progress,
+            completedThisTick = justCompleted,
+        )
+    }
+}
+
+/**
+ * Pure 3D ray-to-anchor angular intersection helper (JVM unit-testable).
  */
 object SpatialRayMath {
     fun rotateForward(q: Quat): Vector3 = q.rotateVector(Vector3(0f, 0f, -1f)).normalize()
@@ -113,7 +196,7 @@ object SpatialRayMath {
         return bestId
     }
 
-    fun projectAnchorPoint(ray: RayPose, distanceMeters: Float = 1.6f): Triple<Float, Float, Float> {
+    fun projectAnchorPoint(ray: RayPose, distanceMeters: Float = 1.65f): Triple<Float, Float, Float> {
         val len = sqrt(ray.dirX * ray.dirX + ray.dirY * ray.dirY + ray.dirZ * ray.dirZ).coerceAtLeast(1e-5f)
         return Triple(
             ray.originX + (ray.dirX / len) * distanceMeters,
@@ -138,7 +221,8 @@ private data class PersistedAnchorRecord(
 )
 
 /**
- * Persistent physical device anchor repository (bind / unbind / reload across launches).
+ * Persistent physical device anchor repository (bind / unbind / merge remote / reload across launches).
+ * Never seeds fake demo anchors when empty.
  */
 class DeviceAnchorRepository(
     context: Context? = null,
@@ -166,39 +250,44 @@ class DeviceAnchorRepository(
         val current = _anchors.value.toMutableList()
         val idx = current.indexOfFirst { it.deviceId == deviceId }
         if (idx < 0) return null
-        val previous = current[idx]
-        current[idx] = previous.copy(worldAnchorUuid = null, pinnedByUser = false)
+        val previous = current.removeAt(idx)
         _anchors.value = current
         persist(current)
         return previous
     }
 
-    fun resetToDefaults(defaults: List<SpatialDeviceAnchor>) {
-        _anchors.value = defaults
-        persist(defaults)
+    fun mergeRemoteAnchors(remoteAnchors: List<SpatialDeviceAnchor>) {
+        if (remoteAnchors.isEmpty()) return
+        val byId = _anchors.value.associateBy { it.deviceId }.toMutableMap()
+        remoteAnchors.forEach { remote ->
+            val local = byId[remote.deviceId]
+            // Prefer local pinned anchor UUID if already bound on this headset; otherwise adopt bridge record.
+            if (local == null || !local.pinnedByUser) {
+                byId[remote.deviceId] = remote
+            }
+        }
+        val merged = byId.values.toList()
+        _anchors.value = merged
+        persist(merged)
     }
 
     private fun loadInitial(defaults: List<SpatialDeviceAnchor>): List<SpatialDeviceAnchor> {
         val raw = prefs?.getString(KEY_ANCHORS, null) ?: return defaults
         return runCatching {
             val records = json.decodeFromString<List<PersistedAnchorRecord>>(raw)
-            if (records.isEmpty()) {
-                defaults
-            } else {
-                records.map {
-                    SpatialDeviceAnchor(
-                        deviceId = it.deviceId,
-                        kind = DeviceKind.fromWire(it.kindWire),
-                        label = it.label,
-                        viewportX = it.viewportX,
-                        viewportY = it.viewportY,
-                        worldX = it.worldX,
-                        worldY = it.worldY,
-                        worldZ = it.worldZ,
-                        worldAnchorUuid = it.worldAnchorUuid,
-                        pinnedByUser = it.pinnedByUser,
-                    )
-                }
+            records.map {
+                SpatialDeviceAnchor(
+                    deviceId = it.deviceId,
+                    kind = DeviceKind.fromWire(it.kindWire),
+                    label = it.label,
+                    viewportX = it.viewportX,
+                    viewportY = it.viewportY,
+                    worldX = it.worldX,
+                    worldY = it.worldY,
+                    worldZ = it.worldZ,
+                    worldAnchorUuid = it.worldAnchorUuid,
+                    pinnedByUser = it.pinnedByUser,
+                )
             }
         }.getOrDefault(defaults)
     }
@@ -226,20 +315,19 @@ class DeviceAnchorRepository(
 
     companion object {
         private const val PREFS_NAME = "netsight_device_anchors"
-        private const val KEY_ANCHORS = "anchors_v1"
+        private const val KEY_ANCHORS = "anchors_v2"
     }
 }
 
 /**
  * Unified PICO OS 6 Tracking + WorldAnchor facade:
  * Priority cascade:
- * 1. PICO 6DoF Space Controller (`ControllerTrackingProvider` ray + trigger/A/B actions)
+ * 1. PICO 6DoF Space Controller (`ControllerTrackingProvider` ray + trigger actions)
  * 2. Eye Gaze (`EyeTrackingProvider`)
  * 3. Head Ray (`HMDTrackingProvider`)
- * 4. Pointer fallback (emulator / Shared Space planar interaction)
+ * 4. Hand Tracking continuous pinch (`HandTrackingProvider`) for both target lock and 1.5s Hold-to-Breach!
  *
- * All native SDK calls are safely guarded so the APK runs reliably on both PICO Space Pro hardware
- * and standard Android 12+ emulators without crashing.
+ * Native SDK calls are guarded so the APK runs seamlessly on Space Pro hardware and Android 12+ emulators.
  */
 class SpatialTrackingController(
     private val detectorHook: SpatialDeviceDetectorHook = SpatialMlRelaxMrStubDetector(),
@@ -288,12 +376,14 @@ class SpatialTrackingController(
                         object : ControllerTrackingProvider.ControllerActionListener {
                             override fun onControllerAction(action: ControllerActionData) {
                                 val ctrlAction: ControllerAction? = action.right ?: action.left
-                                val pressed = ctrlAction?.triggerPressed == true || (ctrlAction?.triggerValue ?: 0f) > 0.78f
+                                val triggerVal = ctrlAction?.triggerValue ?: 0f
+                                val pressed = ctrlAction?.triggerPressed == true || triggerVal > 0.78f
                                 val risingEdge = pressed && !lastTriggerPressed
                                 lastTriggerPressed = pressed
                                 _telemetry.value = _telemetry.value.copy(
                                     controllerConnected = true,
                                     controllerTriggerPressed = pressed,
+                                    controllerTriggerValue = triggerVal,
                                 )
                                 if (risingEdge) {
                                     onPinchOrTriggerCommit(_telemetry.value.activeRay)
@@ -388,13 +478,17 @@ class SpatialTrackingController(
                         handTrack.dataFlow.collect { data ->
                             val rightPinch = data.rightPinch
                             val leftPinch = data.leftPinch
-                            val pinched = (rightPinch != null && rightPinch.isReady && rightPinch.pinchValue >= 0.85f) ||
-                                (leftPinch != null && leftPinch.isReady && leftPinch.pinchValue >= 0.85f)
+                            val strength = maxOf(
+                                if (rightPinch != null && rightPinch.isReady) rightPinch.pinchValue else 0f,
+                                if (leftPinch != null && leftPinch.isReady) leftPinch.pinchValue else 0f,
+                            )
+                            val pinched = strength >= 0.82f
                             val risingEdge = pinched && !lastPinchReady
                             lastPinchReady = pinched
                             _telemetry.value = _telemetry.value.copy(
                                 handTrackingActive = true,
                                 pinchCommitted = pinched,
+                                pinchStrength = strength,
                             )
                             if (risingEdge) {
                                 onPinchOrTriggerCommit(_telemetry.value.activeRay)
@@ -436,6 +530,8 @@ class SpatialTrackingController(
     fun stop() {
         collectJob?.cancel()
         collectJob = null
+        lastTriggerPressed = false
+        lastPinchReady = false
         runCatching { hmdProvider?.stop() }
         runCatching { eyeProvider?.stop() }
         runCatching { handProvider?.stop() }

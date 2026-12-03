@@ -21,9 +21,9 @@ const val NETSIGHT_MR_STAGE_ID = "NetSightMRStage"
 
 /**
  * Multi-Window + Full Space Stage entrypoint for PICO OS 6 Spatial Compose 6.3.4:
- * 1. DefaultWindowContainer (`NetSightOpticsDeck`): Primary Shared Space Tactical Optics HUD + Signal Deck.
- * 2. WindowContainer (`NetSightVideoStream`): Detached multi-window live MJPEG / SimGrid VideoStreamWindow.
- * 3. Stage (`NetSightMRStage`): Full Space Mixed Reality Stage hosting WorldAnchor, Eye/Hand/Head/Controller tracking.
+ * 1. DefaultWindowContainer (`NetSightOpticsDeck`): Primary Kiroshi Optics HUD + 4-Stage Guided Setup.
+ * 2. WindowContainer (`NetSightVideoStream`): Detached 3D floating Media3 hardware RTSP/HLS & MJPEG window.
+ * 3. Stage (`NetSightMRStage`): Full Space Mixed Reality Stage hosting WorldAnchor, Eye/Hand/HMD/Controller tracking.
  */
 fun netSightMainApp(
     scope: SpatialAppScope,

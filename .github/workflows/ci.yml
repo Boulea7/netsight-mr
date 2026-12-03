@@ -5,28 +5,34 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   bridge:
-    name: Go Bridge (vet, test, cross-compile)
+    name: Go Bridge (vet, race tests, cross-compile)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
-          cache-dependency-path: bridge/go.mod
+          go-version-file: bridge/go.mod
+          cache-dependency-path: bridge/go.sum
       - name: Go vet and race tests
         working-directory: bridge
         run: |
           go vet ./...
           go test -v -race -count=1 ./...
-      - name: Cross-compile netdeck-bridge binaries
+      - name: Cross-compile netdeck-bridge binaries and verify version
         working-directory: bridge
         run: |
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/netdeck-bridge-darwin-arm64 ./cmd/netdeck-bridge
-          CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 go build -trimpath -o /tmp/netdeck-bridge-linux-arm64 ./cmd/netdeck-bridge
-          CGO_ENABLED=0 GOOS=linux  GOARCH=amd64 go build -trimpath -o /tmp/netdeck-bridge-linux-amd64 ./cmd/netdeck-bridge
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/netdeck-bridge-darwin-arm64 ./cmd/netdeck-bridge
+          CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/netdeck-bridge-linux-arm64 ./cmd/netdeck-bridge
+          CGO_ENABLED=0 GOOS=linux  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/netdeck-bridge-linux-amd64 ./cmd/netdeck-bridge
+          /tmp/netdeck-bridge-linux-amd64 --version
 
   web:
     name: WebSpatial Client (typecheck, test, build)
@@ -52,7 +58,7 @@ jobs:
         run: npm run build
 
   android:
-    name: Android Spatial Compose (test, lint, APK, 16KB ELF)
+    name: Android Spatial Compose (test, lint, Debug/Release APK, 16KB ELF & R1001)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,38 +70,83 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-home-cache-cleanup: true
-      - name: Run unit tests, lintDebug, and assembleDebug
+      - name: Run unit tests, lintDebug, assembleDebug, and assembleRelease
         working-directory: android
-        run: ./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon
-      - name: Verify arm64-v8a and 16KB ELF alignment
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --no-daemon
+      - name: Verify arm64-v8a, 16KB ELF alignment, and PXRC-Package-R1001 icons
         working-directory: android
         run: |
           ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -n1)"
-          "$ZIPALIGN" -c -P 16 4 app/build/outputs/apk/debug/app-debug.apk
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk; do
+            echo "Checking $apk ..."
+            "$ZIPALIGN" -c -P 16 4 "$apk"
+          done
           python3 - <<'PY'
-          import struct, zipfile
-          with zipfile.ZipFile("app/build/outputs/apk/debug/app-debug.apk", "r") as zf:
-              sos = [n for n in zf.namelist() if n.endswith(".so")]
-              abis = sorted({n.split("/")[1] for n in sos if n.startswith("lib/")})
-              assert abis == ["arm64-v8a"], f"Unexpected ABIs: {abis}"
-              for name in sos:
-                  data = zf.read(name)
-                  e_phoff = struct.unpack_from("<Q", data, 32)[0]
-                  e_phentsize = struct.unpack_from("<H", data, 54)[0]
-                  e_phnum = struct.unpack_from("<H", data, 56)[0]
-                  for i in range(e_phnum):
-                      off = e_phoff + i * e_phentsize
-                      p_type = struct.unpack_from("<I", data, off)[0]
-                      if p_type == 1:
-                          p_align = struct.unpack_from("<Q", data, off + 48)[0]
-                          assert p_align >= 16384 and p_align % 16384 == 0, f"{name}: {p_align}"
-          print("16KB ELF alignment and arm64-v8a verified.")
+          import os, struct, zipfile
+
+          required_icons = [
+              "app/src/main/res/drawable/icon_3d_layer_0.png",
+              "app/src/main/res/drawable/icon_3d_layer_1.png",
+              "app/src/main/res/drawable/icon_3d_layer_2.png",
+              "app/src/main/res/drawable/icon_3d_sdf_0.png",
+              "app/src/main/res/drawable/icon_3d_sdf_1.png",
+              "app/src/main/res/drawable/icon_3d_sdf_2.png",
+              "app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png",
+          ]
+          for icon_path in required_icons:
+              assert os.path.isfile(icon_path), f"Missing R1001 icon asset: {icon_path}"
+
+          for apk in (
+              "app/build/outputs/apk/debug/app-debug.apk",
+              "app/build/outputs/apk/release/app-release.apk",
+          ):
+              with zipfile.ZipFile(apk, "r") as zf:
+                  sos = [n for n in zf.namelist() if n.endswith(".so")]
+                  assert sos, f"{apk}: expected at least one arm64-v8a .so"
+                  abis = sorted({n.split("/")[1] for n in sos if n.startswith("lib/")})
+                  assert abis == ["arm64-v8a"], f"{apk}: unexpected ABIs {abis}"
+                  for name in sos:
+                      info = zf.getinfo(name)
+                      assert info.compress_type == zipfile.ZIP_STORED, f"{apk}:{name} must be stored uncompressed"
+                      data = zf.read(name)
+                      e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                      e_phentsize = struct.unpack_from("<H", data, 54)[0]
+                      e_phnum = struct.unpack_from("<H", data, 56)[0]
+                      for i in range(e_phnum):
+                          off = e_phoff + i * e_phentsize
+                          p_type = struct.unpack_from("<I", data, off)[0]
+                          if p_type == 1:
+                              p_align = struct.unpack_from("<Q", data, off + 48)[0]
+                              assert p_align >= 16384 and p_align % 16384 == 0, f"{apk}:{name} p_align={p_align}"
+          print("16KB ELF alignment, arm64-v8a-only ABI, and PXRC-Package-R1001 icons verified on Debug & Release APKs.")
           PY
 
   audit:
-    name: Zero-Leak & Repo Hygiene Audit
+    name: Zero-Leak, Skill & Docs Hygiene Audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Run zero-leak audit
-        run: make audit
+        run: python3 .github/scripts/zero_leak_audit.py
+      - name: Validate Agent Skill frontmatter & zero-toy docs hygiene
+        run: |
+          python3 - <<'PY'
+          import re, sys
+
+          with open("skills/netsight/SKILL.md", encoding="utf-8") as f:
+              skill = f.read()
+          assert skill.startswith("---\n"), "skills/netsight/SKILL.md missing YAML frontmatter"
+          fm = skill.split("---\n", 2)[1]
+          assert re.search(r"^name:\s*netsight\s*$", fm, re.M), "SKILL.md missing name: netsight"
+          assert re.search(r"^description:\s*.+$", fm, re.M), "SKILL.md missing description"
+
+          banned = re.compile(r"(simgrid|demo_pair_code|zero_backend_demo|--demo\b)", re.IGNORECASE)
+          for path in ("README.md", "docs/PROTOCOL.md", "skills/netsight/SKILL.md", "android/vibelab.yaml"):
+              with open(path, encoding="utf-8") as f:
+                  for idx, line in enumerate(f, 1):
+                      m = banned.search(line)
+                      if m:
+                          print(f"[HYGIENE FAIL] Stale legacy token {m.group(0)!r} in {path}:{idx}", file=sys.stderr)
+                          sys.exit(1)
+          print("Skill frontmatter & zero-toy docs hygiene verified.")
+          PY

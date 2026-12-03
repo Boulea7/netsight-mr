@@ -1,16 +1,23 @@
 package dev.netsight.mr.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,17 +40,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -54,24 +65,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
+import com.pico.spatial.ui.platform.HandController
+import com.pico.spatial.ui.platform.HandControllerHapticType
+import com.pico.spatial.ui.platform.LocalHandControllerHaptic
 import com.pico.spatial.ui.platform.Material
 import com.pico.spatial.ui.platform.ability.UpperLimbRenderMode
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.StageStyle
 import dev.netsight.mr.NETSIGHT_MR_STAGE_ID
 import dev.netsight.mr.VIDEO_STREAM_WINDOW_ID
-import dev.netsight.mr.graphics.LiveDeviceFeedCanvas
+import dev.netsight.mr.graphics.HoldToBreachRing
+import dev.netsight.mr.graphics.KiroshiRadarBackdrop
 import dev.netsight.mr.graphics.OpticsOverlayLayer
-import dev.netsight.mr.model.ConnectionMode
-import dev.netsight.mr.model.DeviceKind
+import dev.netsight.mr.model.AppLanguage
 import dev.netsight.mr.model.DeviceNode
 import dev.netsight.mr.model.NavSection
 import dev.netsight.mr.model.NetSightThemeMode
+import dev.netsight.mr.model.OnboardingStage
+import dev.netsight.mr.model.OnboardingStatus
 import dev.netsight.mr.model.OpticsState
 import dev.netsight.mr.model.PendingConfirmation
 import dev.netsight.mr.model.RamBudget
 import dev.netsight.mr.model.SignalActionSpec
 import dev.netsight.mr.model.SpatialDeviceAnchor
+import dev.netsight.mr.ui.i18n.NetSightCopy
+import dev.netsight.mr.ui.i18n.NetSightI18n
 import dev.netsight.mr.ui.theme.NetSightPalette
 import dev.netsight.mr.ui.theme.SpatialTokens
 import dev.netsight.mr.ui.theme.paletteFor
@@ -85,8 +103,22 @@ fun NetSightHudScreen(
 ) {
     val state by controller.state.collectAsState()
     val palette = paletteFor(state.themeMode)
+    val copy = NetSightI18n.copyFor(state.language)
     val navigator = LocalSpatialNavigator.current
+    val haptic = LocalHandControllerHaptic.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    // Deliberate PICO HyperSense haptics strictly on lock/breach/pin commits (zero hover buzz).
+    LaunchedEffect(state.lastHapticEvent.seq) {
+        if (state.lastHapticEvent.seq <= 0L) return@LaunchedEffect
+        val pulse = when (state.lastHapticEvent.kind) {
+            SpatialHapticPulseKind.LOCK_COMMIT -> HandControllerHapticType.Press
+            SpatialHapticPulseKind.BREACH_COMPLETE -> HandControllerHapticType.custom(85, 220, 90)
+            SpatialHapticPulseKind.ANCHOR_PINNED -> HandControllerHapticType.Step
+        }
+        runCatching { haptic.feedback(pulse, HandController.Right) }
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "optics-clock")
     val animTimeSec by infiniteTransition.animateFloat(
@@ -98,6 +130,31 @@ fun NetSightHudScreen(
         ),
         label = "shader-time",
     )
+
+    val openFullSpaceStage: () -> Unit = {
+        controller.startFullSpaceTracking()
+        scope.launch {
+            runCatching {
+                navigator.openStage(
+                    NETSIGHT_MR_STAGE_ID,
+                    StageStyle.Mixed,
+                    android.os.Bundle(),
+                    UpperLimbRenderMode.Default,
+                )
+            }
+        }
+    }
+
+    val openVideoWindow: () -> Unit = {
+        controller.setVideoWindowOpen(true)
+        runCatching {
+            navigator.openWindowContainer(
+                VIDEO_STREAM_WINDOW_ID,
+                VIDEO_STREAM_WINDOW_ID,
+                android.os.Bundle(),
+            )
+        }
+    }
 
     Box(
         modifier = modifier
@@ -116,82 +173,93 @@ fun NetSightHudScreen(
                     .fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
             ) {
-                // Collapsed leading vertical navigation rail (<=3 views, >=60dp hit targets, zero dual headers)
                 LeadingSpatialRail(
                     selected = state.navSection,
+                    language = state.language,
+                    bridgeConnected = state.bridgeConnected,
                     palette = palette,
+                    copy = copy,
                     onSelect = controller::setNavSection,
+                    onToggleLanguage = controller::toggleLanguage,
                 )
 
-                // Active workspace content area
-                Box(
+                AnimatedContent(
+                    targetState = state.navSection,
+                    transitionSpec = {
+                        fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
+                            fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                    },
+                    label = "nav-section-transition",
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
-                ) {
-                    when (state.navSection) {
+                ) { section ->
+                    when (section) {
                         NavSection.OPTICS -> OpticsWorkbenchView(
                             state = state,
+                            anchors = controller.effectiveAnchorsForCurrentDevices(),
+                            authToken = controller.currentSessionToken,
                             palette = palette,
+                            copy = copy,
                             timeSec = animTimeSec,
                             onHover = controller::onPointerHover,
                             onSelectDevice = controller::selectDevice,
                             onDismissDeck = controller::dismissDeck,
                             onTriggerAction = controller::triggerSignalAction,
-                            onPinAnchor = { dev -> controller.pinWorldAnchorForDevice(dev) },
-                            onDetachStreamWindow = {
-                                controller.setVideoWindowOpen(true)
-                                runCatching {
-                                    navigator.openWindowContainer(
-                                        VIDEO_STREAM_WINDOW_ID,
-                                        VIDEO_STREAM_WINDOW_ID,
-                                        android.os.Bundle(),
-                                    )
-                                }
-                            },
-                            onConfirmPending = controller::confirmPendingAction,
+                            onHoldBreachChanged = controller::setHoldToBreachPressed,
                             onCancelPending = controller::cancelPendingConfirmation,
+                            onPinAnchor = { dev -> controller.pinWorldAnchorForDevice(dev) },
+                            onDetachStreamWindow = openVideoWindow,
+                            onHandOffGazeDrop = { dev -> controller.handOffToGazeDrop(context, dev) },
+                            onRequestMjpegFallback = controller::requestMjpegFallback,
+                            onOpenWizardStage = { stage ->
+                                controller.setOnboardingStage(stage)
+                                controller.setNavSection(NavSection.WIZARD)
+                            },
+                            onRescanLan = controller::triggerLanRescan,
+                        )
+
+                        NavSection.WIZARD -> OnboardingWizardView(
+                            state = state,
+                            palette = palette,
+                            copy = copy,
+                            timeSec = animTimeSec,
+                            onSelectStage = controller::setOnboardingStage,
+                            onRescanLan = controller::triggerLanRescan,
+                            onSelectDeviceInOptics = controller::selectDevice,
+                            onHandOffGazeDrop = { dev -> controller.handOffToGazeDrop(context, dev) },
+                            onUrlChange = controller::updateBridgeUrl,
+                            onPairCodeChange = controller::updatePairCode,
+                            onProbeBridge = controller::probeBridgeHealth,
+                            onAutoPairLocal = controller::autoPairLocalBridge,
+                            onConnectPairCode = controller::connectWithPairCode,
+                            onDisconnectBridge = controller::disconnectAndClearToken,
+                            onSelectDiscoveredBridge = controller::selectDiscoveredBridge,
+                            onSubmitProtocolHub = controller::submitProtocolHubConfig,
+                            onPinAnchor = { dev -> controller.pinWorldAnchorForDevice(dev) },
+                            onUnbindAnchor = controller::unbindWorldAnchor,
+                            onEnterFullSpaceStage = openFullSpaceStage,
+                            onEnterOptics = { controller.setNavSection(NavSection.OPTICS) },
                         )
 
                         NavSection.ANCHORS -> SpatialAnchorsView(
                             state = state,
                             palette = palette,
+                            copy = copy,
                             onPinDevice = { dev -> controller.pinWorldAnchorForDevice(dev) },
                             onUnbindDevice = controller::unbindWorldAnchor,
                             onToggleDwell = controller::toggleGazeDwellPreset,
-                            onEnterStage = {
-                                controller.startFullSpaceTracking()
-                                scope.launch {
-                                    runCatching {
-                                        navigator.openStage(
-                                            NETSIGHT_MR_STAGE_ID,
-                                            StageStyle.Mixed,
-                                            android.os.Bundle(),
-                                            UpperLimbRenderMode.Default,
-                                        )
-                                    }
-                                }
-                            },
-                        )
-
-                        NavSection.BRIDGE -> BridgePairingView(
-                            state = state,
-                            palette = palette,
-                            onUrlChange = controller::updateBridgeUrl,
-                            onPairCodeChange = controller::updatePairCode,
-                            onProbe = controller::probeBridgeHealth,
-                            onConnect = controller::connectLiveBridge,
-                            onSwitchSimGrid = controller::switchToSimGridMode,
-                            onSelectDiscovered = controller::selectDiscoveredBridge,
+                            onEnterStage = openFullSpaceStage,
+                            onOpenWizard = { controller.setNavSection(NavSection.WIZARD) },
                         )
                     }
                 }
             }
 
-            // Single compact bottom pill ornament (RAM budget, Mode, Theme, Mute, Multi-Window, Full Space Stage)
             BottomOrnamentPill(
                 state = state,
                 palette = palette,
+                copy = copy,
                 onToggleTheme = controller::toggleTheme,
                 onToggleMute = controller::toggleMute,
                 onToggleVideoWindow = {
@@ -201,29 +269,10 @@ fun NetSightHudScreen(
                             navigator.closeWindowContainer(VIDEO_STREAM_WINDOW_ID, VIDEO_STREAM_WINDOW_ID)
                         }
                     } else {
-                        controller.setVideoWindowOpen(true)
-                        runCatching {
-                            navigator.openWindowContainer(
-                                VIDEO_STREAM_WINDOW_ID,
-                                VIDEO_STREAM_WINDOW_ID,
-                                android.os.Bundle(),
-                            )
-                        }
+                        openVideoWindow()
                     }
                 },
-                onOpenFullSpace = {
-                    controller.startFullSpaceTracking()
-                    scope.launch {
-                        runCatching {
-                            navigator.openStage(
-                                NETSIGHT_MR_STAGE_ID,
-                                StageStyle.Mixed,
-                                android.os.Bundle(),
-                                UpperLimbRenderMode.Default,
-                            )
-                        }
-                    }
-                },
+                onOpenFullSpace = openFullSpaceStage,
             )
         }
     }
@@ -232,8 +281,12 @@ fun NetSightHudScreen(
 @Composable
 private fun LeadingSpatialRail(
     selected: NavSection,
+    language: AppLanguage,
+    bridgeConnected: Boolean,
     palette: NetSightPalette,
+    copy: NetSightCopy,
     onSelect: (NavSection) -> Unit,
+    onToggleLanguage: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -242,51 +295,70 @@ private fun LeadingSpatialRail(
             .clip(RoundedCornerShape(SpatialTokens.OuterRadius))
             .background(palette.glassCardBg)
             .border(BorderStroke(1.dp, palette.glassBorder), RoundedCornerShape(SpatialTokens.OuterRadius))
-            .padding(vertical = 16.dp, horizontal = 10.dp),
+            .padding(vertical = 14.dp, horizontal = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Minimal brand prism mark
         Box(
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
                 .background(palette.primaryAccent.copy(alpha = 0.16f))
-                .border(BorderStroke(1.5.dp, palette.primaryAccent), CircleShape),
+                .border(BorderStroke(1.5.dp, if (bridgeConnected) palette.successAccent else palette.primaryAccent), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "NS",
-                color = palette.primaryAccent,
+                color = if (bridgeConnected) palette.successAccent else palette.primaryAccent,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
             )
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
         RailItem(
             code = "OPT",
-            label = "Optics",
+            label = copy.navOptics,
             selected = selected == NavSection.OPTICS,
             palette = palette,
             onClick = { onSelect(NavSection.OPTICS) },
         )
         RailItem(
+            code = "NET",
+            label = copy.navWizard,
+            selected = selected == NavSection.WIZARD,
+            palette = palette,
+            onClick = { onSelect(NavSection.WIZARD) },
+        )
+        RailItem(
             code = "ANC",
-            label = "Anchors",
+            label = copy.navAnchors,
             selected = selected == NavSection.ANCHORS,
             palette = palette,
             onClick = { onSelect(NavSection.ANCHORS) },
         )
-        RailItem(
-            code = "NET",
-            label = "Bridge",
-            selected = selected == NavSection.BRIDGE,
-            palette = palette,
-            onClick = { onSelect(NavSection.BRIDGE) },
-        )
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        // Instant Simplified Chinese <-> English i18n switcher (>=60dp hit target)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .sizeIn(minWidth = SpatialTokens.MinHitTarget, minHeight = SpatialTokens.MinHitTarget)
+                .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
+                .background(palette.glassCardElevated)
+                .border(BorderStroke(1.dp, palette.glassBorder), RoundedCornerShape(SpatialTokens.InnerRadius))
+                .clickable(role = Role.Button, onClick = onToggleLanguage),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (language == AppLanguage.ZH_CN) "中/EN" else "EN/中",
+                color = palette.secondaryAccent,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
     }
 }
 
@@ -328,6 +400,7 @@ private fun RailItem(
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -335,22 +408,29 @@ private fun RailItem(
 @Composable
 private fun OpticsWorkbenchView(
     state: NetSightUiState,
+    anchors: List<SpatialDeviceAnchor>,
+    authToken: String?,
     palette: NetSightPalette,
+    copy: NetSightCopy,
     timeSec: Float,
     onHover: (String?) -> Unit,
     onSelectDevice: (String) -> Unit,
     onDismissDeck: () -> Unit,
     onTriggerAction: (DeviceNode, SignalActionSpec) -> Unit,
+    onHoldBreachChanged: (Boolean) -> Unit,
+    onCancelPending: () -> Unit,
     onPinAnchor: (DeviceNode) -> Unit,
     onDetachStreamWindow: () -> Unit,
-    onConfirmPending: () -> Unit,
-    onCancelPending: () -> Unit,
+    onHandOffGazeDrop: (DeviceNode) -> Unit,
+    onRequestMjpegFallback: (DeviceNode) -> Unit,
+    onOpenWizardStage: (OnboardingStage) -> Unit,
+    onRescanLan: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
     ) {
-        // Left/Center: Mixed Reality Spatial Optics Viewport + AGSL Reticle + Glowing Bézier Tether + Floating Live Screen Feed
+        // Left/Center: Live Kiroshi Optics Viewport + AGSL Reticle + Glowing Bézier Tether + Hardware Video Card
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1.42f)
@@ -359,28 +439,33 @@ private fun OpticsWorkbenchView(
                 .background(palette.viewportBg)
                 .border(BorderStroke(1.2.dp, palette.glassBorder), RoundedCornerShape(SpatialTokens.OuterRadius)),
         ) {
+            val density = LocalDensity.current
             val viewportW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val viewportH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val marginPx = with(density) { 16.dp.roundToPx() }
+            val topSafePx = with(density) { 68.dp.roundToPx() }
+            val bottomSafePx = with(density) { 18.dp.roundToPx() }
 
-            // Subtle spatial perspective grid floor + horizon
-            SpatialPerspectiveGrid(
+            KiroshiRadarBackdrop(
+                timeSec = timeSec,
                 gridColor = palette.viewportGrid,
-                accentColor = palette.primaryAccent,
+                primaryColor = palette.primaryAccent,
+                accentColor = palette.secondaryAccent,
+                scanningActive = state.lanScanning || state.optics.lockedDeviceId == null,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            val focusedAnchor = state.anchors.firstOrNull { it.deviceId == state.focusedDeviceId }
+            val focusedAnchor = anchors.firstOrNull { it.deviceId == state.focusedDeviceId }
             val lockedDevice = state.lockedDevice
             val targetNorm = focusedAnchor?.let { Offset(it.viewportX, it.viewportY) }
 
-            // Place the floating live screen feed right beside the gazed/locked physical device!
             val feedNorm = focusedAnchor?.let { anchor ->
                 val feedX = if (anchor.viewportX < 0.5f) {
-                    (anchor.viewportX + 0.34f).coerceAtMost(0.76f)
+                    (anchor.viewportX + 0.34f).coerceAtMost(0.75f)
                 } else {
-                    (anchor.viewportX - 0.34f).coerceAtLeast(0.24f)
+                    (anchor.viewportX - 0.34f).coerceAtLeast(0.25f)
                 }
-                val feedY = anchor.viewportY.coerceIn(0.26f, 0.68f)
+                val feedY = anchor.viewportY.coerceIn(0.28f, 0.68f)
                 Offset(feedX, feedY)
             }
 
@@ -396,73 +481,134 @@ private fun OpticsWorkbenchView(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 4 Interactive Spatial Physical Device Anchors
-            state.devices.forEach { device ->
-                val anchor = state.anchors.firstOrNull { it.deviceId == device.id } ?: return@forEach
-                val isLocked = state.optics.lockedDeviceId == device.id
-                val isAcquiring = state.optics.candidateDeviceId == device.id && !isLocked
-                val chipW = 196.dp
-                val chipH = 78.dp
-                val offsetX = (anchor.viewportX * viewportW).roundToInt() - (chipW.value * 0.5f).roundToInt()
-                val offsetY = (anchor.viewportY * viewportH).roundToInt() - (chipH.value * 0.5f).roundToInt()
-
-                SpatialDeviceNodeChip(
-                    device = device,
-                    anchor = anchor,
-                    isLocked = isLocked,
-                    isAcquiring = isAcquiring,
-                    acquireProgress = if (isAcquiring) state.optics.acquireProgress else if (isLocked) 1f else 0f,
-                    palette = palette,
+            if (state.devices.isEmpty()) {
+                // Honest Kiroshi empty-radar guidance (zero fake demo devices!)
+                Column(
                     modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                x = offsetX.coerceIn(14, (viewportW.toInt() - 220).coerceAtLeast(14)),
-                                y = offsetY.coerceIn(66, (viewportH.toInt() - 110).coerceAtLeast(66)),
-                            )
-                        }
-                        .width(chipW)
-                        .heightIn(min = SpatialTokens.MinHitTarget)
-                        .pointerInput(device.id) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    when (event.type) {
-                                        PointerEventType.Enter -> onHover(device.id)
-                                        PointerEventType.Exit -> onHover(null)
+                        .align(Alignment.Center)
+                        .fillMaxWidth(0.76f)
+                        .clip(RoundedCornerShape(SpatialTokens.OuterRadius))
+                        .background(palette.glassCardElevated)
+                        .border(BorderStroke(1.4.dp, palette.primaryAccent.copy(alpha = 0.7f)), RoundedCornerShape(SpatialTokens.OuterRadius))
+                        .padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = copy.noLanDevicesYet,
+                        color = palette.primaryAccent,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        text = copy.noLanDevicesHint,
+                        color = palette.textSecondary,
+                        fontSize = SpatialTokens.BodyText,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap)) {
+                        SpatialPillButton(
+                            label = copy.rescanLan,
+                            accent = palette.secondaryAccent,
+                            filled = false,
+                            palette = palette,
+                            onClick = onRescanLan,
+                        )
+                        SpatialPillButton(
+                            label = copy.deckOpenWizardCta,
+                            accent = palette.primaryAccent,
+                            filled = true,
+                            palette = palette,
+                            onClick = { onOpenWizardStage(OnboardingStage.STAGE_1_BRIDGE) },
+                        )
+                    }
+                }
+            } else {
+                // Real Discovered Spatial Device Nodes (px-accurate placement via LocalDensity!)
+                val chipW = 216.dp
+                val chipH = 98.dp
+                val chipWPx = with(density) { chipW.roundToPx() }
+                val chipHPx = with(density) { chipH.roundToPx() }
+                val maxChipX = (viewportW.roundToInt() - chipWPx - marginPx).coerceAtLeast(marginPx)
+                val maxChipY = (viewportH.roundToInt() - chipHPx - bottomSafePx).coerceAtLeast(topSafePx)
+                val dwellLabel = if (state.authenticLongGazeDwell) "2.0s" else "0.42s"
+
+                state.devices.take(8).forEach { device ->
+                    val anchor = anchors.firstOrNull { it.deviceId == device.id } ?: return@forEach
+                    val isLocked = state.optics.lockedDeviceId == device.id
+                    val isAcquiring = state.optics.candidateDeviceId == device.id && !isLocked
+                    val offsetX = (anchor.viewportX * viewportW).roundToInt() - (chipWPx / 2)
+                    val offsetY = (anchor.viewportY * viewportH).roundToInt() - (chipHPx / 2)
+
+                    SpatialDeviceNodeChip(
+                        device = device,
+                        anchor = anchor,
+                        isLocked = isLocked,
+                        isAcquiring = isAcquiring,
+                        acquireProgress = if (isAcquiring) state.optics.acquireProgress else if (isLocked) 1f else 0f,
+                        dwellLabel = dwellLabel,
+                        language = state.language,
+                        palette = palette,
+                        copy = copy,
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    x = offsetX.coerceIn(marginPx, maxChipX),
+                                    y = offsetY.coerceIn(topSafePx, maxChipY),
+                                )
+                            }
+                            .width(chipW)
+                            .heightIn(min = SpatialTokens.MinHitTarget)
+                            .pointerInput(device.id) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        when (event.type) {
+                                            PointerEventType.Enter -> onHover(device.id)
+                                            PointerEventType.Exit -> onHover(null)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        .clickable(role = Role.Button) { onSelectDevice(device.id) },
-                )
+                            .clickable(role = Role.Button) { onSelectDevice(device.id) },
+                    )
+                }
+
+                // Floating Hardware-Decoded Live Feed Card tethered via Bézier Data Line (px-accurate!)
+                if (lockedDevice != null && feedNorm != null) {
+                    val cardW = 304.dp
+                    val cardH = 224.dp
+                    val cardWPx = with(density) { cardW.roundToPx() }
+                    val cardHPx = with(density) { cardH.roundToPx() }
+                    val maxFeedX = (viewportW.roundToInt() - cardWPx - marginPx).coerceAtLeast(marginPx)
+                    val maxFeedY = (viewportH.roundToInt() - cardHPx - bottomSafePx).coerceAtLeast(topSafePx)
+                    val feedX = (feedNorm.x * viewportW).roundToInt() - (cardWPx / 2)
+                    val feedY = (feedNorm.y * viewportH).roundToInt() - (cardHPx / 2)
+
+                    FloatingLiveFeedCard(
+                        device = lockedDevice,
+                        state = state,
+                        authToken = authToken,
+                        timeSec = timeSec,
+                        palette = palette,
+                        copy = copy,
+                        onDetach = onDetachStreamWindow,
+                        onOpenProtocolHub = { onOpenWizardStage(OnboardingStage.STAGE_2_PROTOCOLS) },
+                        onRequestMjpegFallback = onRequestMjpegFallback,
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    x = feedX.coerceIn(marginPx, maxFeedX),
+                                    y = feedY.coerceIn(topSafePx, maxFeedY),
+                                )
+                            }
+                            .width(cardW)
+                            .height(cardH),
+                    )
+                }
             }
 
-            // Floating Live Screen Feed anchored directly next to the locked target via Bézier Data Tether
-            if (lockedDevice != null && feedNorm != null) {
-                val cardW = 290.dp
-                val cardH = 216.dp
-                val feedX = (feedNorm.x * viewportW).roundToInt() - 145
-                val feedY = (feedNorm.y * viewportH).roundToInt() - 108
-
-                FloatingLiveFeedCard(
-                    device = lockedDevice,
-                    state = state,
-                    timeSec = timeSec,
-                    palette = palette,
-                    onDetach = onDetachStreamWindow,
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                x = feedX.coerceIn(16, (viewportW.toInt() - 310).coerceAtLeast(16)),
-                                y = feedY.coerceIn(66, (viewportH.toInt() - 240).coerceAtLeast(66)),
-                            )
-                        }
-                        .width(cardW)
-                        .height(cardH),
-                )
-            }
-
-            // Top single-line calm status strip inside viewport (no duplicate header bars)
+            // Single-line top tactical status bar
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -474,6 +620,7 @@ private fun OpticsWorkbenchView(
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
                 ) {
                     StatusBadge(
                         text = state.optics.state.name,
@@ -494,56 +641,38 @@ private fun OpticsWorkbenchView(
                     )
                 }
 
+                val hostSummary = if (state.host.hasLiveTelemetry) {
+                    buildString {
+                        append("CPU ${state.host.cpuPercent.toInt()}%")
+                        state.host.thermalC?.let { append(" · ${it.toInt()}°C") }
+                    }
+                } else {
+                    copy.hostTelemetryWaiting
+                }
                 StatusBadge(
-                    text = "CPU ${state.host.cpuPercent.toInt()}% · ${state.host.thermalC.toInt()}°C",
-                    accent = palette.primaryAccent,
+                    text = hostSummary,
+                    accent = if (state.host.hasLiveTelemetry) palette.successAccent else palette.primaryAccent,
                     palette = palette,
                 )
             }
         }
 
-        // Right Column: Tiered Signal Action Deck + Segmented RAM Budget Gauge + Tier-3 Confirmation Card
+        // Right Column: Tiered Kiroshi Signal Action Deck + 1.5s Hold-to-Breach Ring + GazeDrop Handoff
         SignalActionDeckPanel(
             state = state,
             palette = palette,
+            copy = copy,
             onTriggerAction = onTriggerAction,
+            onHoldBreachChanged = onHoldBreachChanged,
+            onCancelPending = onCancelPending,
             onPinAnchor = onPinAnchor,
             onDismissDeck = onDismissDeck,
             onDetachStreamWindow = onDetachStreamWindow,
-            onConfirmPending = onConfirmPending,
-            onCancelPending = onCancelPending,
+            onHandOffGazeDrop = onHandOffGazeDrop,
+            onOpenWizard = { onOpenWizardStage(OnboardingStage.STAGE_1_BRIDGE) },
             modifier = Modifier
                 .weight(0.95f)
                 .fillMaxHeight(),
-        )
-    }
-}
-
-@Composable
-private fun SpatialPerspectiveGrid(
-    gridColor: Color,
-    accentColor: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val horizonY = size.height * 0.24f
-        val cols = 8
-        for (i in 0..cols) {
-            val frac = i.toFloat() / cols
-            val topX = size.width * (0.18f + frac * 0.64f)
-            val botX = size.width * (-0.12f + frac * 1.24f)
-            drawLine(gridColor, Offset(topX, horizonY), Offset(botX, size.height), strokeWidth = 1.2f)
-        }
-        for (row in 0..6) {
-            val t = row / 6f
-            val y = horizonY + (size.height - horizonY) * (t * t)
-            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.2f)
-        }
-        drawLine(
-            color = accentColor.copy(alpha = 0.26f),
-            start = Offset(0f, horizonY),
-            end = Offset(size.width, horizonY),
-            strokeWidth = 1.5f,
         )
     }
 }
@@ -555,71 +684,124 @@ private fun SpatialDeviceNodeChip(
     isLocked: Boolean,
     isAcquiring: Boolean,
     acquireProgress: Float,
+    dwellLabel: String,
+    language: AppLanguage,
     palette: NetSightPalette,
+    copy: NetSightCopy,
     modifier: Modifier = Modifier,
 ) {
+    val scale by animateFloatAsState(
+        targetValue = if (isLocked) 1.04f else if (isAcquiring) 1.02f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "chip-scale",
+    )
+    val statusColor = when (device.onboardingStatus) {
+        OnboardingStatus.LIVE_READY -> palette.successAccent
+        OnboardingStatus.CONFIGURED -> palette.primaryAccent
+        OnboardingStatus.PAIRING_REQUIRED -> palette.secondaryAccent
+    }
     val borderCol = when {
         isLocked -> palette.secondaryAccent
         isAcquiring -> palette.primaryAccent
-        else -> palette.glassBorder
+        else -> statusColor.copy(alpha = 0.65f)
     }
-    val bgCol = if (isLocked) palette.glassCardElevated else palette.glassCardBg
+    val bgCol = if (isLocked || isAcquiring) palette.glassCardElevated else palette.glassCardBg
 
-    Column(
+    Row(
         modifier = modifier
+            .scale(scale)
             .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
             .background(bgCol)
-            .border(BorderStroke(if (isLocked) 2.dp else 1.dp, borderCol), RoundedCornerShape(SpatialTokens.InnerRadius))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .border(BorderStroke(if (isLocked) 2.dp else 1.2.dp, borderCol), RoundedCornerShape(SpatialTokens.InnerRadius))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = device.deviceKind.badgeCode,
-                color = if (isLocked) palette.secondaryAccent else palette.primaryAccent,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-            )
-            Text(
-                text = if (anchor.pinnedByUser) "ANCHOR" else device.status.uppercase(),
-                color = if (anchor.pinnedByUser) palette.successAccent else palette.textSecondary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace,
-            )
-        }
-        Text(
-            text = device.name,
-            color = palette.textPrimary,
-            fontSize = SpatialTokens.BodyText,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (isAcquiring && acquireProgress > 0.01f) {
+        // Kiroshi circular iris dwell reticle (lights up with % ring while acquiring/locked)
+        if (isAcquiring || isLocked) {
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(palette.glassBorder.copy(alpha = 0.4f)),
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xB8060D18)),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(acquireProgress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .background(palette.secondaryAccent),
+                HoldToBreachRing(
+                    progress = acquireProgress,
+                    active = isAcquiring,
+                    accentColor = palette.primaryAccent,
+                    dangerColor = if (isLocked) palette.secondaryAccent else palette.primaryAccent,
+                    trackColor = palette.glassBorder,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Text(
+                    text = if (isLocked) "OK" else "${(acquireProgress * 100).toInt()}%",
+                    color = if (isLocked) palette.secondaryAccent else palette.primaryAccent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
                 )
             }
-        } else {
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = device.deviceKind.badgeCode,
+                    color = if (isLocked) palette.secondaryAccent else palette.primaryAccent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    text = if (anchor.pinnedByUser) "3D PIN" else copy.onboardingStatusLabel(device.onboardingStatus),
+                    color = if (anchor.pinnedByUser) palette.successAccent else statusColor,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+            }
             Text(
-                text = device.metrics.entries.take(2).joinToString(" · ") { "${it.key} ${it.value}" },
-                color = palette.textSecondary,
+                text = device.name,
+                color = palette.textPrimary,
+                fontSize = SpatialTokens.BodyText,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subline = when {
+                isAcquiring -> if (language == AppLanguage.ZH_CN) {
+                    "凝视 $dwellLabel 展开 · ${(acquireProgress * 100).toInt()}%"
+                } else {
+                    "HOLD GAZE ($dwellLabel) · ${(acquireProgress * 100).toInt()}%"
+                }
+
+                isLocked -> if (language == AppLanguage.ZH_CN) {
+                    "已锁定 · 数据缆线已连接"
+                } else {
+                    "LOCKED · TETHER ACTIVE"
+                }
+
+                else -> device.metrics.entries.take(2)
+                    .joinToString(" · ") { "${it.key} ${it.value}" }
+                    .ifBlank {
+                        listOfNotNull(
+                            device.protocol.uppercase().takeIf { it.isNotBlank() },
+                            device.effectiveHost.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                    }
+            }
+            Text(
+                text = subline,
+                color = if (isAcquiring || isLocked) palette.secondaryAccent else palette.textSecondary,
                 fontSize = 14.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
@@ -633,9 +815,13 @@ private fun SpatialDeviceNodeChip(
 private fun FloatingLiveFeedCard(
     device: DeviceNode,
     state: NetSightUiState,
+    authToken: String?,
     timeSec: Float,
     palette: NetSightPalette,
+    copy: NetSightCopy,
     onDetach: () -> Unit,
+    onOpenProtocolHub: () -> Unit,
+    onRequestMjpegFallback: (DeviceNode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -652,7 +838,7 @@ private fun FloatingLiveFeedCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "LIVE FEED · ${device.name}",
+                text = "LIVE · ${device.name}",
                 color = palette.secondaryAccent,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
@@ -670,7 +856,7 @@ private fun FloatingLiveFeedCard(
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
-                    text = "POP OUT",
+                    text = copy.popOutVideo,
                     color = palette.primaryAccent,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
@@ -686,30 +872,16 @@ private fun FloatingLiveFeedCard(
                 .clip(RoundedCornerShape(10.dp))
                 .border(BorderStroke(1.dp, palette.glassBorder), RoundedCornerShape(10.dp)),
         ) {
-            LiveDeviceFeedCanvas(
+            LiveHardwareVideoSurface(
                 device = device,
-                liveFrame = if (state.liveFeedDeviceId == device.id) state.liveFeedFrame else null,
+                liveMjpegFrame = if (state.liveFeedDeviceId == device.id) state.liveFeedFrame else null,
+                mjpegStreamConnected = state.bridgeConnected,
+                authToken = authToken,
                 timeSec = timeSec,
-                audioSpectrum = state.audioSpectrum,
-                roomPowerHistory = state.roomPowerHistory,
-                cameraAlertLevel = state.cameraAlertLevel,
-                primaryColor = palette.primaryAccent,
-                accentColor = palette.secondaryAccent,
-                surfaceTint = palette.feedSurface,
-            )
-            Text(
-                text = if (state.liveFeedDeviceId == device.id && state.liveFeedFrame != null) {
-                    "MJPEG LIVE"
-                } else {
-                    "SIMGRID 60FPS"
-                },
-                color = Color.White.copy(alpha = 0.82f),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(6.dp),
+                palette = palette,
+                copy = copy,
+                onOpenProtocolHub = onOpenProtocolHub,
+                onRequestMjpegFallback = onRequestMjpegFallback,
             )
         }
     }
@@ -719,12 +891,15 @@ private fun FloatingLiveFeedCard(
 private fun SignalActionDeckPanel(
     state: NetSightUiState,
     palette: NetSightPalette,
+    copy: NetSightCopy,
     onTriggerAction: (DeviceNode, SignalActionSpec) -> Unit,
+    onHoldBreachChanged: (Boolean) -> Unit,
+    onCancelPending: () -> Unit,
     onPinAnchor: (DeviceNode) -> Unit,
     onDismissDeck: () -> Unit,
     onDetachStreamWindow: () -> Unit,
-    onConfirmPending: () -> Unit,
-    onCancelPending: () -> Unit,
+    onHandOffGazeDrop: (DeviceNode) -> Unit,
+    onOpenWizard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val locked = state.lockedDevice
@@ -736,138 +911,225 @@ private fun SignalActionDeckPanel(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
     ) {
-        // Segmented Tactical RAM Budget Gauge
         SegmentedRamGauge(
             ram = state.ramBudget,
             palette = palette,
+            copy = copy,
         )
 
-        if (state.pendingConfirmation != null) {
-            Tier3ConfirmationPanel(
-                pending = state.pendingConfirmation,
-                palette = palette,
-                onConfirm = onConfirmPending,
-                onCancel = onCancelPending,
-            )
-        } else if (locked == null) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "SIGNAL DECK STANDBY",
-                    color = palette.primaryAccent,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Gaze or select any physical device in the MR Optics Viewport to tether its live feed and arm tiered Signal Actions.",
-                    color = palette.textSecondary,
-                    fontSize = SpatialTokens.BodyText,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        } else {
-            // Locked Target Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = locked.name,
-                        color = palette.textPrimary,
-                        fontSize = SpatialTokens.TitleText,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = locked.subtitle.ifBlank { "${locked.deviceKind.displayLabel} · ${locked.latencyMs}ms" },
-                        color = palette.textSecondary,
-                        fontSize = SpatialTokens.MetaText,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                SpatialPillButton(
-                    label = "CLOSE [X]",
-                    accent = palette.textSecondary,
-                    filled = false,
-                    palette = palette,
-                    onClick = onDismissDeck,
-                )
-            }
-
-            // Actions list separated into Safe (Tier 1 & 2) and Destructive (Tier 3) with >=24dp gap
-            val safeActions = locked.actions.filterNot { it.isDestructive }
-            val destructiveActions = locked.actions.filter { it.isDestructive }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
-            ) {
-                safeActions.forEach { action ->
-                    SignalActionButton(
-                        action = action,
-                        availableRam = state.ramBudget.availableInt,
-                        palette = palette,
-                        onClick = { onTriggerAction(locked, action) },
-                    )
-                }
-
-                if (destructiveActions.isNotEmpty()) {
-                    // Explicit >=24dp spatial separation before destructive Tier-3 system actions
-                    Spacer(modifier = Modifier.height(SpatialTokens.DestructiveGap - SpatialTokens.MinGap))
-                    Text(
-                        text = "TIER-3 SYSTEM (CONFIRM REQUIRED)",
-                        color = palette.dangerAccent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    destructiveActions.forEach { action ->
-                        SignalActionButton(
-                            action = action,
-                            availableRam = state.ramBudget.availableInt,
+        // Animate smoothly between standby, locked device deck, and 1.5s Hold-to-Breach safety gate
+        val deckMode = when {
+            state.pendingConfirmation != null -> "breach"
+            locked == null -> "standby"
+            else -> "deck:${locked.id}"
+        }
+        AnimatedContent(
+            targetState = deckMode,
+            transitionSpec = {
+                fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
+                    fadeOut(animationSpec = tween(durationMillis = 140))
+            },
+            label = "signalDeckMode",
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) { mode ->
+            when {
+                mode == "breach" && state.pendingConfirmation != null -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Tier3HoldToBreachPanel(
+                            pending = state.pendingConfirmation,
                             palette = palette,
-                            onClick = { onTriggerAction(locked, action) },
+                            copy = copy,
+                            onHoldChanged = onHoldBreachChanged,
+                            onCancel = onCancelPending,
                         )
                     }
                 }
 
-                // Multi-window & WorldAnchor quick utility row
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
-                ) {
-                    SpatialPillButton(
-                        label = "PIN ANCHOR",
-                        accent = palette.primaryAccent,
-                        filled = false,
-                        palette = palette,
-                        onClick = { onPinAnchor(locked) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    SpatialPillButton(
-                        label = "VIDEO WINDOW",
-                        accent = palette.secondaryAccent,
-                        filled = false,
-                        palette = palette,
-                        onClick = onDetachStreamWindow,
-                        modifier = Modifier.weight(1f),
-                    )
+                mode == "standby" || locked == null -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = copy.deckStandbyTitle,
+                            color = palette.primaryAccent,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = copy.deckStandbyBody,
+                            color = palette.textSecondary,
+                            fontSize = SpatialTokens.BodyText,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        SpatialPillButton(
+                            label = copy.deckOpenWizardCta,
+                            accent = palette.secondaryAccent,
+                            filled = !state.bridgeConnected,
+                            palette = palette,
+                            onClick = onOpenWizard,
+                        )
+                    }
+                }
+
+                else -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = locked.name,
+                                    color = palette.textPrimary,
+                                    fontSize = SpatialTokens.TitleText,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = locked.subtitle.ifBlank {
+                                        listOfNotNull(
+                                            locked.deviceKind.displayLabel(state.language),
+                                            locked.effectiveHost.takeIf { it.isNotBlank() },
+                                        ).joinToString(" · ")
+                                    },
+                                    color = palette.textSecondary,
+                                    fontSize = SpatialTokens.MetaText,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            SpatialPillButton(
+                                label = copy.closeWindow,
+                                accent = palette.textSecondary,
+                                filled = false,
+                                palette = palette,
+                                onClick = onDismissDeck,
+                            )
+                        }
+
+                        val safeActions = locked.actions.filterNot { it.isDestructive }
+                        val destructiveActions = locked.actions.filter { it.isDestructive }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
+                        ) {
+                            if (locked.actions.isEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
+                                        .background(palette.glassCardElevated)
+                                        .border(BorderStroke(1.dp, palette.glassBorder), RoundedCornerShape(SpatialTokens.InnerRadius))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = copy.onboardingStatusLabel(locked.onboardingStatus),
+                                        color = palette.secondaryAccent,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                    Text(
+                                        text = locked.pairingHint.ifBlank { copy.hubPairRequiredBridgeNote },
+                                        color = palette.textSecondary,
+                                        fontSize = SpatialTokens.MetaText,
+                                    )
+                                    SpatialPillButton(
+                                        label = copy.configureProtocolCta,
+                                        accent = palette.primaryAccent,
+                                        filled = true,
+                                        palette = palette,
+                                        onClick = onOpenWizard,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            } else {
+                                safeActions.forEach { action ->
+                                    SignalActionButton(
+                                        action = action,
+                                        availableRam = state.ramBudget.availableInt,
+                                        palette = palette,
+                                        onClick = { onTriggerAction(locked, action) },
+                                    )
+                                }
+
+                                if (destructiveActions.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(SpatialTokens.DestructiveGap - SpatialTokens.MinGap))
+                                    Text(
+                                        text = copy.tier3SectionTitle,
+                                        color = palette.dangerAccent,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                    destructiveActions.forEach { action ->
+                                        SignalActionButton(
+                                            action = action,
+                                            availableRam = state.ramBudget.availableInt,
+                                            palette = palette,
+                                            onClick = { onTriggerAction(locked, action) },
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Spatial Anchor + Floating Video Window + GazeDrop XR Quick-Link
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                SpatialPillButton(
+                                    label = copy.pinAnchor,
+                                    accent = palette.primaryAccent,
+                                    filled = false,
+                                    palette = palette,
+                                    onClick = { onPinAnchor(locked) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                SpatialPillButton(
+                                    label = copy.popOutVideo,
+                                    accent = palette.secondaryAccent,
+                                    filled = false,
+                                    palette = palette,
+                                    onClick = onDetachStreamWindow,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+
+                            if (locked.canHandOffToGazeDrop) {
+                                SpatialPillButton(
+                                    label = copy.beamToGazeDrop,
+                                    accent = palette.successAccent,
+                                    filled = true,
+                                    palette = palette,
+                                    onClick = { onHandOffGazeDrop(locked) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -875,9 +1137,125 @@ private fun SignalActionDeckPanel(
 }
 
 @Composable
+private fun Tier3HoldToBreachPanel(
+    pending: PendingConfirmation,
+    palette: NetSightPalette,
+    copy: NetSightCopy,
+    onHoldChanged: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
+            .background(palette.dangerAccent.copy(alpha = 0.14f))
+            .border(BorderStroke(1.6.dp, palette.dangerAccent), RoundedCornerShape(SpatialTokens.InnerRadius))
+            .padding(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = copy.holdToBreachTitle,
+            color = palette.dangerAccent,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+        )
+        Text(
+            text = "${pending.action.label} → ${pending.deviceName} (${pending.action.ramCost} RAM)",
+            color = palette.textPrimary,
+            fontSize = SpatialTokens.BodyText,
+            fontWeight = FontWeight.SemiBold,
+        )
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(116.dp),
+        ) {
+            HoldToBreachRing(
+                progress = pending.holdProgress,
+                active = pending.holdActive,
+                accentColor = palette.secondaryAccent,
+                dangerColor = palette.dangerAccent,
+                trackColor = palette.glassBorder,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "${(pending.holdProgress * 100).toInt()}%",
+                    color = palette.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+                if (pending.holdSource.isNotBlank()) {
+                    Text(
+                        text = pending.holdSource,
+                        color = palette.secondaryAccent,
+                        fontSize = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = copy.holdToBreachInstruction,
+            color = palette.textSecondary,
+            fontSize = SpatialTokens.MetaText,
+        )
+
+        // Press-and-hold 1.5s Compose gesture target (also responds hands-free to PICO pinch/trigger!)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
+                .background(if (pending.holdActive) palette.dangerAccent else palette.dangerAccent.copy(alpha = 0.24f))
+                .border(BorderStroke(1.5.dp, palette.dangerAccent), RoundedCornerShape(SpatialTokens.InnerRadius))
+                .pointerInput(pending.confirmToken) {
+                    detectTapGestures(
+                        onPress = {
+                            onHoldChanged(true)
+                            tryAwaitRelease()
+                            onHoldChanged(false)
+                        },
+                    )
+                }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (pending.holdActive) {
+                    "${copy.holdToBreachButtonCharging} ${(pending.holdProgress * 100).toInt()}%"
+                } else {
+                    copy.holdToBreachButtonIdle
+                },
+                color = if (pending.holdActive) palette.textOnAccent else palette.dangerAccent,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(SpatialTokens.DestructiveGap - 16.dp))
+
+        SpatialPillButton(
+            label = copy.holdToBreachCancel,
+            accent = palette.textSecondary,
+            filled = false,
+            palette = palette,
+            onClick = onCancel,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
 fun SegmentedRamGauge(
     ram: RamBudget,
     palette: NetSightPalette,
+    copy: NetSightCopy,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -895,7 +1273,7 @@ fun SegmentedRamGauge(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "SIGNAL RAM BUDGET",
+                text = copy.ramBudgetTitle,
                 color = palette.textSecondary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
@@ -1013,72 +1391,15 @@ private fun SignalActionButton(
 }
 
 @Composable
-private fun Tier3ConfirmationPanel(
-    pending: PendingConfirmation,
-    palette: NetSightPalette,
-    onConfirm: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
-            .background(palette.dangerAccent.copy(alpha = 0.14f))
-            .border(BorderStroke(1.5.dp, palette.dangerAccent), RoundedCornerShape(SpatialTokens.InnerRadius))
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
-    ) {
-        Text(
-            text = "CONFIRM TIER-3 SIGNAL",
-            color = palette.dangerAccent,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-        )
-        Text(
-            text = "${pending.action.label} on ${pending.deviceName} (${pending.action.ramCost} RAM)",
-            color = palette.textPrimary,
-            fontSize = SpatialTokens.BodyText,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            text = "Token armed: ${pending.confirmToken.take(20)}. Deliberate confirmation prevents accidental disruption.",
-            color = palette.textSecondary,
-            fontSize = SpatialTokens.MetaText,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.DestructiveGap),
-        ) {
-            SpatialPillButton(
-                label = "CANCEL",
-                accent = palette.textSecondary,
-                filled = false,
-                palette = palette,
-                onClick = onCancel,
-                modifier = Modifier.weight(1f),
-            )
-            SpatialPillButton(
-                label = "EXECUTE",
-                accent = palette.dangerAccent,
-                filled = true,
-                palette = palette,
-                onClick = onConfirm,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
 private fun SpatialAnchorsView(
     state: NetSightUiState,
     palette: NetSightPalette,
+    copy: NetSightCopy,
     onPinDevice: (DeviceNode) -> Unit,
     onUnbindDevice: (String) -> Unit,
     onToggleDwell: () -> Unit,
     onEnterStage: () -> Unit,
+    onOpenWizard: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -1097,27 +1418,28 @@ private fun SpatialAnchorsView(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Spatial WorldAnchors & Ray Trackers",
+                    text = copy.anchorsTitle,
                     color = palette.textPrimary,
                     fontSize = SpatialTokens.TitleText,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Active Ray: ${state.tracking.activeSource.name} · ${state.tracking.detectorStatus}",
+                    text = "Ray=${state.tracking.activeSource.name} · HMD=${state.tracking.hmdTrackingActive} · Eye=${state.tracking.eyeTrackingActive} · Hand=${state.tracking.handTrackingActive}",
                     color = palette.textSecondary,
                     fontSize = SpatialTokens.MetaText,
+                    fontFamily = FontFamily.Monospace,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SpatialPillButton(
-                    label = if (state.authenticLongGazeDwell) "DWELL: 2.0s" else "DWELL: 0.42s",
+                    label = if (state.authenticLongGazeDwell) copy.dwellAuthentic else copy.dwellFast,
                     accent = palette.secondaryAccent,
                     filled = false,
                     palette = palette,
                     onClick = onToggleDwell,
                 )
                 SpatialPillButton(
-                    label = "FULL SPACE STAGE",
+                    label = copy.fullSpaceStage,
                     accent = palette.primaryAccent,
                     filled = true,
                     palette = palette,
@@ -1126,53 +1448,77 @@ private fun SpatialAnchorsView(
             }
         }
 
-        state.devices.forEach { device ->
-            val anchor = state.anchors.firstOrNull { it.deviceId == device.id }
-            Row(
+        if (state.devices.isEmpty()) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
                     .background(palette.glassCardElevated)
-                    .border(BorderStroke(1.dp, palette.glassBorder), RoundedCornerShape(SpatialTokens.InnerRadius))
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "${device.name} (${device.deviceKind.displayLabel})",
-                        color = palette.textPrimary,
-                        fontSize = SpatialTokens.BodyText,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = if (anchor?.pinnedByUser == true) {
-                            "Bound WorldAnchor ${anchor.worldAnchorUuid?.take(14) ?: "local"} · (${"%.2f".format(anchor.worldX)}m, ${"%.2f".format(anchor.worldY)}m, ${"%.2f".format(anchor.worldZ)}m)"
-                        } else {
-                            "Default room coordinates · Ready for 1-pinch or Space Controller trigger bind"
-                        },
-                        color = palette.textSecondary,
-                        fontSize = SpatialTokens.MetaText,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap)) {
-                    SpatialPillButton(
-                        label = "PIN ANCHOR",
-                        accent = palette.primaryAccent,
-                        filled = true,
-                        palette = palette,
-                        onClick = { onPinDevice(device) },
-                    )
-                    if (anchor?.pinnedByUser == true) {
-                        SpatialPillButton(
-                            label = "UNBIND",
-                            accent = palette.dangerAccent,
-                            filled = false,
-                            palette = palette,
-                            onClick = { onUnbindDevice(device.id) },
+                Text(
+                    text = copy.anchorsEmpty,
+                    color = palette.textSecondary,
+                    fontSize = SpatialTokens.BodyText,
+                )
+                SpatialPillButton(
+                    label = copy.deckOpenWizardCta,
+                    accent = palette.primaryAccent,
+                    filled = true,
+                    palette = palette,
+                    onClick = onOpenWizard,
+                )
+            }
+        } else {
+            state.devices.forEach { device ->
+                val anchor = state.anchors.firstOrNull { it.deviceId == device.id }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
+                        .background(palette.glassCardElevated)
+                        .border(BorderStroke(1.dp, palette.glassBorder), RoundedCornerShape(SpatialTokens.InnerRadius))
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "${device.name} (${device.deviceKind.displayLabel(state.language)})",
+                            color = palette.textPrimary,
+                            fontSize = SpatialTokens.BodyText,
+                            fontWeight = FontWeight.SemiBold,
                         )
+                        Text(
+                            text = if (anchor?.pinnedByUser == true) {
+                                "${copy.anchorPinnedLabel} ${anchor.worldAnchorUuid?.take(12).orEmpty()} · (${"%.2f".format(anchor.worldX)}m, ${"%.2f".format(anchor.worldY)}m, ${"%.2f".format(anchor.worldZ)}m)"
+                            } else {
+                                copy.anchorUnpinnedLabel
+                            },
+                            color = palette.textSecondary,
+                            fontSize = SpatialTokens.MetaText,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SpatialPillButton(
+                            label = copy.pinAnchor,
+                            accent = palette.primaryAccent,
+                            filled = true,
+                            palette = palette,
+                            onClick = { onPinDevice(device) },
+                        )
+                        if (anchor?.pinnedByUser == true) {
+                            SpatialPillButton(
+                                label = copy.unbindAnchor,
+                                accent = palette.dangerAccent,
+                                filled = false,
+                                palette = palette,
+                                onClick = { onUnbindDevice(device.id) },
+                            )
+                        }
                     }
                 }
             }
@@ -1181,155 +1527,11 @@ private fun SpatialAnchorsView(
 }
 
 @Composable
-private fun BridgePairingView(
-    state: NetSightUiState,
-    palette: NetSightPalette,
-    onUrlChange: (String) -> Unit,
-    onPairCodeChange: (String) -> Unit,
-    onProbe: () -> Unit,
-    onConnect: () -> Unit,
-    onSwitchSimGrid: () -> Unit,
-    onSelectDiscovered: (dev.netsight.mr.model.DiscoveredBridge) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(SpatialTokens.OuterRadius))
-            .background(palette.glassCardBg)
-            .border(BorderStroke(1.2.dp, palette.glassBorder), RoundedCornerShape(SpatialTokens.OuterRadius))
-            .padding(20.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "netdeck-bridge Connection & Pairing",
-                    color = palette.textPrimary,
-                    fontSize = SpatialTokens.TitleText,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = state.bridgeStatusLabel,
-                    color = palette.primaryAccent,
-                    fontSize = SpatialTokens.MetaText,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-            SpatialPillButton(
-                label = "SIMGRID DEMO",
-                accent = palette.secondaryAccent,
-                filled = state.connectionMode == ConnectionMode.SIM_GRID,
-                palette = palette,
-                onClick = onSwitchSimGrid,
-            )
-        }
-
-        // Manual LAN URL (Zero autoFocus keyboard ambush!)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = "Bridge LAN URL (e.g. http://<bridge-host>:9477)",
-                color = palette.textSecondary,
-                fontSize = SpatialTokens.MetaText,
-                fontWeight = FontWeight.Medium,
-            )
-            SpatialTextInput(
-                value = state.bridgeUrlInput,
-                onValueChange = onUrlChange,
-                palette = palette,
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = if (!state.bridgeDemoHintCode.isNullOrBlank()) {
-                    "6-Digit Pairing Token (Demo code detected: ${state.bridgeDemoHintCode})"
-                } else {
-                    "6-Digit Pairing Token"
-                },
-                color = palette.textSecondary,
-                fontSize = SpatialTokens.MetaText,
-                fontWeight = FontWeight.Medium,
-            )
-            SpatialTextInput(
-                value = state.pairCodeInput,
-                onValueChange = onPairCodeChange,
-                palette = palette,
-            )
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap)) {
-            SpatialPillButton(
-                label = "PROBE HEALTH",
-                accent = palette.secondaryAccent,
-                filled = false,
-                palette = palette,
-                onClick = onProbe,
-            )
-            SpatialPillButton(
-                label = "PAIR & CONNECT",
-                accent = palette.primaryAccent,
-                filled = true,
-                palette = palette,
-                onClick = onConnect,
-            )
-        }
-
-        // mDNS `_netsight._tcp.` discovered bridges
-        Text(
-            text = "mDNS DISCOVERED BRIDGES (_netsight._tcp)",
-            color = palette.textSecondary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-        )
-        if (state.discoveredBridges.isEmpty()) {
-            Text(
-                text = "Listening on LAN for _netsight._tcp advertisements (run `netdeck-bridge --listen :9477 --demo` on your host).",
-                color = palette.textSecondary,
-                fontSize = SpatialTokens.MetaText,
-            )
-        } else {
-            state.discoveredBridges.forEach { found ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = SpatialTokens.MinHitTarget)
-                        .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
-                        .background(palette.glassCardElevated)
-                        .border(BorderStroke(1.dp, palette.glassBorder), RoundedCornerShape(SpatialTokens.InnerRadius))
-                        .clickable(role = Role.Button) { onSelectDiscovered(found) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${found.serviceName} · ${found.baseUrl}",
-                        color = palette.textPrimary,
-                        fontSize = SpatialTokens.BodyText,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Text(
-                        text = "SELECT",
-                        color = palette.primaryAccent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpatialTextInput(
+fun SpatialTextInput(
     value: String,
     onValueChange: (String) -> Unit,
     palette: NetSightPalette,
+    placeholder: String = "",
 ) {
     Box(
         modifier = Modifier
@@ -1341,6 +1543,14 @@ private fun SpatialTextInput(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
+        if (value.isEmpty() && placeholder.isNotEmpty()) {
+            Text(
+                text = placeholder,
+                color = palette.textSecondary.copy(alpha = 0.6f),
+                fontSize = SpatialTokens.BodyText,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
@@ -1361,6 +1571,7 @@ private fun SpatialTextInput(
 private fun BottomOrnamentPill(
     state: NetSightUiState,
     palette: NetSightPalette,
+    copy: NetSightCopy,
     onToggleTheme: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleVideoWindow: () -> Unit,
@@ -1382,8 +1593,8 @@ private fun BottomOrnamentPill(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatusBadge(
-                text = if (state.connectionMode == ConnectionMode.SIM_GRID) "SIMGRID MR" else "BRIDGE LIVE",
-                accent = if (state.connectionMode == ConnectionMode.SIM_GRID) palette.secondaryAccent else palette.successAccent,
+                text = copy.bridgeStateLabel(state.linkState),
+                accent = if (state.bridgeConnected) palette.successAccent else palette.secondaryAccent,
                 palette = palette,
             )
             Text(
@@ -1396,32 +1607,32 @@ private fun BottomOrnamentPill(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SpatialPillButton(
-                label = if (state.themeMode == NetSightThemeMode.CYBER_OPTICS) "CYBER-OPTICS" else "ctOS MINIMAL",
+                label = if (state.themeMode == NetSightThemeMode.CYBER_OPTICS) copy.themeCyber else copy.themeCtos,
                 accent = palette.primaryAccent,
                 filled = false,
                 palette = palette,
                 onClick = onToggleTheme,
             )
             SpatialPillButton(
-                label = if (state.muted) "SFX MUTED" else "SFX ON",
+                label = if (state.muted) copy.sfxMuted else copy.sfxOn,
                 accent = if (state.muted) palette.textSecondary else palette.secondaryAccent,
                 filled = false,
                 palette = palette,
                 onClick = onToggleMute,
             )
             SpatialPillButton(
-                label = if (state.videoWindowOpen) "CLOSE STREAM" else "STREAM WINDOW",
+                label = if (state.videoWindowOpen) copy.streamWindowClose else copy.streamWindowOpen,
                 accent = palette.secondaryAccent,
                 filled = state.videoWindowOpen,
                 palette = palette,
                 onClick = onToggleVideoWindow,
             )
             SpatialPillButton(
-                label = "FULL SPACE MR",
+                label = copy.fullSpaceStage,
                 accent = palette.primaryAccent,
                 filled = true,
                 palette = palette,
@@ -1450,6 +1661,7 @@ fun StatusBadge(
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
+            maxLines = 1,
         )
     }
 }
@@ -1470,7 +1682,7 @@ fun SpatialPillButton(
             .background(if (filled) accent else accent.copy(alpha = 0.12f))
             .border(BorderStroke(1.2.dp, accent), RoundedCornerShape(SpatialTokens.InnerRadius))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1480,6 +1692,7 @@ fun SpatialPillButton(
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

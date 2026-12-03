@@ -4,13 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/Boulea7/netsight-mr/bridge/internal/actions"
+	"github.com/Boulea7/netsight-mr/bridge/internal/adapters"
 	"github.com/Boulea7/netsight-mr/bridge/internal/config"
+	"github.com/Boulea7/netsight-mr/bridge/internal/discovery"
 	"github.com/Boulea7/netsight-mr/bridge/internal/pairing"
+	"github.com/Boulea7/netsight-mr/bridge/internal/store"
 	"github.com/Boulea7/netsight-mr/bridge/internal/stream"
 	"github.com/Boulea7/netsight-mr/bridge/internal/telemetry"
 )
@@ -18,41 +24,62 @@ import (
 const (
 	// ServiceName identifies this bridge service in health checks.
 	ServiceName = "netdeck-bridge"
-	// ServiceVersion is the protocol & binary version string.
-	ServiceVersion = "0.1.0"
+	// ServiceVersion is the v2 protocol & binary version string.
+	ServiceVersion = "0.2.0"
 )
 
 type ctxKeySession struct{}
 
-// Dependencies bundles the runtime subsystems wired into the HTTP/WS server.
+// Dependencies bundles the real runtime subsystems wired into the HTTP/WS server.
 type Dependencies struct {
-	Config    *config.Config
-	Pairing   *pairing.Manager
-	Engine    *actions.Engine
-	Collector *telemetry.Collector
-	Hub       *telemetry.Hub
-	Stream    *stream.Manager
-	DemoMode  bool
+	Config        *config.Config
+	Store         *store.Store
+	Pairing       *pairing.Manager
+	Scanner       *discovery.Scanner
+	Registry      *adapters.Registry
+	HomeAssistant *adapters.HomeAssistantAdapter
+	Matter        *adapters.MatterAdapter
+	MiIO          *adapters.MiIOAdapter
+	ONVIF         *adapters.ONVIFAdapter
+	WebOS         *adapters.WebOSAdapter
+	Tizen         *adapters.TizenAdapter
+	Engine        *actions.Engine
+	Collector     *telemetry.Collector
+	Hub           *telemetry.Hub
+	Stream        *stream.Manager
 }
 
-// Server serves the NetSight MR REST API, WebSocket telemetry stream, and MJPEG video endpoints.
+// Server serves the NetSight MR v2 REST API, live LAN discovery, protocol hubs, spatial anchors,
+// WebSocket telemetry stream, and real video endpoints.
 type Server struct {
-	deps   Dependencies
-	router http.Handler
+	deps     Dependencies
+	hostname string
+	router   http.Handler
 }
 
 // New constructs a configured HTTP/WebSocket handler.
 func New(deps Dependencies) *Server {
-	s := &Server{deps: deps}
+	host, _ := os.Hostname()
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".local")
+	if host == "" {
+		host = "netsight-bridge"
+	}
+	s := &Server{deps: deps, hostname: host}
 	mux := http.NewServeMux()
 
-	// Public endpoints
+	// Public endpoints (health + pairing)
 	mux.HandleFunc("/api/v1/health", s.handleHealth)
 	mux.HandleFunc("/api/v1/pair/claim", s.handlePairClaim)
+	mux.HandleFunc("/api/v1/pair/auto", s.handlePairAuto)
 
-	// Authenticated REST & stream endpoints
+	// Authenticated REST, Discovery, Protocol Hubs, Anchors & Video endpoints
 	mux.HandleFunc("/api/v1/devices", s.requireAuth("telemetry:read", s.handleDevices))
 	mux.HandleFunc("/api/v1/devices/", s.handleDeviceSubroutes)
+	mux.HandleFunc("/api/v1/discovery/scan", s.requireAuth("telemetry:read", s.handleDiscoveryScan))
+	mux.HandleFunc("/api/v1/hubs", s.requireAuth("telemetry:read", s.handleHubsOverview))
+	mux.HandleFunc("/api/v1/hubs/", s.handleHubSubroutes)
+	mux.HandleFunc("/api/v1/anchors", s.handleAnchorsRoot)
+	mux.HandleFunc("/api/v1/anchors/", s.requireAuth("config:write", s.handleAnchorDelete))
 	mux.HandleFunc("/api/v1/actions/confirm", s.requireAuth("actions:execute", s.handleActionConfirm))
 	mux.HandleFunc("/api/v1/actions/execute", s.requireAuth("actions:execute", s.handleActionExecute))
 	mux.HandleFunc("/stream/", s.requireAuth("stream:read", s.handleMJPEGStream))
@@ -82,7 +109,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 		} else {
 			w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 		}
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		w.Header().Set("Access-Control-Max-Age", "86400")
 
@@ -102,7 +129,7 @@ func (s *Server) requireAuth(scope string, next http.HandlerFunc) http.HandlerFu
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"ok":      false,
 				"error":   "unauthorized",
-				"message": "valid Bearer session token required; claim one via POST /api/v1/pair/claim",
+				"message": "valid Bearer session token required; pair via POST /api/v1/pair/claim or loopback POST /api/v1/pair/auto",
 			})
 			return
 		}
@@ -129,24 +156,61 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	mode := "live"
-	resp := map[string]any{
-		"status":        "ok",
-		"ok":            true,
-		"service":       ServiceName,
-		"version":       ServiceVersion,
-		"mode":          mode,
-		"pair_required": true,
-		"devices_count": len(s.deps.Engine.Devices()),
-		"ws_path":       "/ws/telemetry",
+	total, liveReady, pairingReq, configured := s.deps.Engine.DeviceCounts()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":                 "ok",
+		"ok":                     true,
+		"service":                ServiceName,
+		"version":                ServiceVersion,
+		"mode":                   "live",
+		"pair_required":          true,
+		"auto_pair_available":    pairing.IsLoopbackRequest(r),
+		"bridge_id":              "netsight-" + strings.ToLower(s.hostname),
+		"hostname":               s.hostname,
+		"devices_count":          total,
+		"live_ready_count":       liveReady,
+		"pairing_required_count": pairingReq,
+		"configured_count":       configured,
+		"ws_path":                "/ws/telemetry",
+		"discovery_path":         "/api/v1/discovery/scan",
+	})
+}
+
+func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, http.MethodPost)
+		return
 	}
-	if s.deps.DemoMode {
-		resp["mode"] = "demo"
-		code, _ := s.deps.Pairing.CurrentCode()
-		// Demo pairing code hint is ONLY exposed in explicit --demo mode, never in live mode.
-		resp["demo_pair_code"] = code
+	if !pairing.IsLoopbackRequest(r) {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"ok":      false,
+			"error":   "loopback_required",
+			"message": "1-tap auto-pair is strictly restricted to loopback (127.0.0.1 / ::1); remote LAN clients must pair via 6-digit code at POST /api/v1/pair/claim",
+		})
+		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	var req struct {
+		ClientName string `json:"client_name"`
+		Platform   string `json:"platform"`
+	}
+	_ = decodeJSONBody(r, &req)
+	sess, err := s.deps.Pairing.AutoClaimLoopback(req.ClientName, req.Platform)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"ok":      false,
+			"error":   "auto_pair_failed",
+			"message": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":       sess.Token,
+		"expires_at":  sess.ExpiresAt.UTC().Format(time.RFC3339),
+		"scopes":      sess.Scopes,
+		"session_id":  sess.ID,
+		"mode":        "live",
+		"auto_paired": true,
+	})
 }
 
 func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
@@ -184,16 +248,12 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	mode := "live"
-	if s.deps.DemoMode {
-		mode = "demo"
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":      sess.Token,
 		"expires_at": sess.ExpiresAt.UTC().Format(time.RFC3339),
 		"scopes":     sess.Scopes,
 		"session_id": sess.ID,
-		"mode":       mode,
+		"mode":       "live",
 	})
 }
 
@@ -202,16 +262,86 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		writeMethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	mode := "live"
-	if s.deps.DemoMode {
-		mode = "demo"
-	}
+	total, liveReady, pairingReq, configured := s.deps.Engine.DeviceCounts()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"mode":       mode,
+		"mode":       "live",
 		"timestamp":  time.Now().UTC().Format(time.RFC3339),
 		"ram_budget": s.deps.Engine.RAMBudget(),
 		"host":       s.deps.Collector.SampleHost(),
-		"devices":    s.deps.Engine.Devices(),
+		"counts": map[string]int{
+			"total":            total,
+			"live_ready":       liveReady,
+			"pairing_required": pairingReq,
+			"configured":       configured,
+		},
+		"devices": s.deps.Engine.Devices(),
+	})
+}
+
+func (s *Server) handleDiscoveryScan(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, "GET, POST")
+		return
+	}
+	if s.deps.Scanner == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"ok":      false,
+			"error":   "scanner_unavailable",
+			"message": "LAN discovery scanner is not initialized",
+		})
+		return
+	}
+
+	opts := discovery.ScanOptions{
+		Timeout:    3200 * time.Millisecond,
+		ProbePorts: true,
+	}
+	forceRefresh := r.Method == http.MethodPost || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+	if r.Method == http.MethodPost && r.Body != nil {
+		var body struct {
+			TimeoutMS  int   `json:"timeout_ms"`
+			ProbePorts *bool `json:"probe_ports"`
+		}
+		if decodeJSONBody(r, &body) == nil {
+			if body.TimeoutMS > 0 {
+				opts.Timeout = time.Duration(body.TimeoutMS) * time.Millisecond
+			}
+			if body.ProbePorts != nil {
+				opts.ProbePorts = *body.ProbePorts
+			}
+		}
+	}
+
+	last := s.deps.Scanner.LastResult()
+	var scanRes discovery.ScanResult
+	if forceRefresh || last == nil {
+		scanRes = s.deps.Scanner.Scan(r.Context(), opts)
+		s.deps.Engine.SyncDiscoveredDevices(scanRes.Devices)
+		if s.deps.Hub != nil {
+			s.deps.Hub.BroadcastDiscoveryUpdate(map[string]any{
+				"scan_id":    scanRes.ScanID,
+				"scanned_at": scanRes.ScannedAt,
+				"counts":     scanRes.Counts,
+			})
+		}
+	} else {
+		scanRes = *last
+	}
+
+	total, liveReady, pairingReq, configured := s.deps.Engine.DeviceCounts()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"scan_id":     scanRes.ScanID,
+		"scanning":    s.deps.Scanner.IsScanning(),
+		"scanned_at":  scanRes.ScannedAt,
+		"duration_ms": scanRes.DurationMS,
+		"counts": map[string]int{
+			"total":            total,
+			"live_ready":       liveReady,
+			"pairing_required": pairingReq,
+			"configured":       configured,
+		},
+		"devices": s.deps.Engine.Devices(),
 	})
 }
 
@@ -230,6 +360,14 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.deps.Stream.ServeSnapshot(w, r, deviceID)
+		})(w, r)
+		return
+	}
+
+	if strings.HasSuffix(sub, "/whep") {
+		deviceID := strings.TrimSuffix(sub, "/whep")
+		s.requireAuth("stream:read", func(w http.ResponseWriter, r *http.Request) {
+			s.deps.Stream.ServeWHEP(w, r, deviceID)
 		})(w, r)
 		return
 	}
@@ -264,6 +402,597 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 			"timestamp":  time.Now().UTC().Format(time.RFC3339),
 		})
 	})(w, r)
+}
+
+func (s *Server) handleHubsOverview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, http.MethodGet)
+		return
+	}
+	var creds store.Credentials
+	if s.deps.Store != nil {
+		creds = s.deps.Store.Credentials()
+	}
+
+	haStatus := map[string]any{"configured": false, "connected": false, "url": "", "entity_count": 0, "error": ""}
+	if s.deps.HomeAssistant != nil {
+		st := s.deps.HomeAssistant.Status()
+		haStatus = map[string]any{
+			"configured":   st.Configured,
+			"connected":    st.Connected,
+			"url":          st.Endpoint,
+			"entity_count": st.DeviceCount,
+			"error":        st.Error,
+		}
+	}
+
+	matterStatus := map[string]any{"configured": false, "connected": false, "ws_url": "", "node_count": 0, "error": ""}
+	if s.deps.Matter != nil {
+		st := s.deps.Matter.Status()
+		matterStatus = map[string]any{
+			"configured": st.Configured,
+			"connected":  st.Connected,
+			"ws_url":     st.Endpoint,
+			"node_count": st.DeviceCount,
+			"error":      st.Error,
+		}
+	}
+
+	// Strictly redact secrets (never return tokens, passwords, or client keys!)
+	miioList := make([]map[string]any, 0, len(creds.MiIODevices))
+	for _, m := range creds.MiIODevices {
+		miioList = append(miioList, map[string]any{
+			"id": m.ID, "name": m.Name, "ip": m.IP, "model": m.Model, "configured": m.Token != "",
+		})
+	}
+	onvifList := make([]map[string]any, 0, len(creds.ONVIFCameras))
+	for _, c := range creds.ONVIFCameras {
+		onvifList = append(onvifList, map[string]any{
+			"id": c.ID, "name": c.Name, "host": c.Host, "port": c.Port, "configured": true, "has_stream": c.RTSPURL != "", "has_ptz": c.HasPTZ,
+		})
+	}
+	tvList := make([]map[string]any, 0, len(creds.SmartTVs))
+	for _, tv := range creds.SmartTVs {
+		tvList = append(tvList, map[string]any{
+			"id": tv.ID, "name": tv.Name, "protocol": tv.Protocol, "host": tv.Host, "port": tv.Port, "paired": tv.ClientKey != "" || tv.Token != "" || tv.Protocol == "chromecast",
+		})
+	}
+	computeList := make([]map[string]any, 0, len(creds.ComputeHosts))
+	for _, h := range creds.ComputeHosts {
+		computeList = append(computeList, map[string]any{
+			"id": h.ID, "name": h.Name, "protocol": h.Protocol, "host": h.Host, "port": h.Port, "user": h.User, "mac": h.MAC,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"home_assistant": haStatus,
+		"matter":         matterStatus,
+		"miio_devices":   miioList,
+		"onvif_cameras":  onvifList,
+		"smart_tvs":      tvList,
+		"compute_hosts":  computeList,
+	})
+}
+
+func (s *Server) handleHubSubroutes(w http.ResponseWriter, r *http.Request) {
+	s.requireAuth("config:write", func(w http.ResponseWriter, r *http.Request) {
+		sub := strings.TrimPrefix(r.URL.Path, "/api/v1/hubs/")
+		parts := strings.Split(strings.Trim(sub, "/"), "/")
+		if len(parts) == 0 || parts[0] == "" {
+			writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not_found"})
+			return
+		}
+		hubKind := parts[0]
+		itemID := ""
+		if len(parts) > 1 {
+			itemID = parts[1]
+		}
+
+		switch hubKind {
+		case "home-assistant":
+			s.handleHubHomeAssistant(w, r)
+		case "matter":
+			s.handleHubMatter(w, r)
+		case "miio":
+			s.handleHubMiIO(w, r, itemID)
+		case "onvif":
+			s.handleHubONVIF(w, r, itemID)
+		case "tv":
+			s.handleHubTV(w, r, itemID)
+		case "compute":
+			s.handleHubCompute(w, r, itemID)
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "unknown_hub", "message": "unknown hub type: " + hubKind})
+		}
+	})(w, r)
+}
+
+func (s *Server) handleHubHomeAssistant(w http.ResponseWriter, r *http.Request) {
+	if s.deps.HomeAssistant == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "adapter_unavailable"})
+		return
+	}
+	if r.Method == http.MethodDelete {
+		s.deps.HomeAssistant.Disconnect()
+		if s.deps.Store != nil {
+			_ = s.deps.Store.ClearHomeAssistant()
+		}
+		s.deps.Engine.SyncHubDevices("ha", nil)
+		s.broadcastHubUpdate("home_assistant")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, "POST, DELETE")
+		return
+	}
+	var req struct {
+		URL   string `json:"url"`
+		Token string `json:"token"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json", "message": err.Error()})
+		return
+	}
+	devs, err := s.deps.HomeAssistant.Configure(r.Context(), req.URL, req.Token)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "ha_connect_failed", "message": err.Error()})
+		return
+	}
+	if s.deps.Store != nil {
+		_ = s.deps.Store.SetHomeAssistant(req.URL, req.Token)
+	}
+	s.deps.Engine.SyncHubDevices("ha", devs)
+	// Register HA cameras for direct MJPEG/snapshot relay
+	for _, d := range devs {
+		if d.Kind == "camera" && d.EntityID != "" {
+			if stURL, snURL, tok, ok := s.deps.HomeAssistant.CameraProxyInfo(d.EntityID); ok && s.deps.Stream != nil {
+				_ = s.deps.Stream.RegisterSource(d.ID, stream.SourceConfig{
+					StreamURL:   stURL,
+					SnapshotURL: snURL,
+					BearerToken: tok,
+				})
+			}
+		}
+	}
+	s.broadcastHubUpdate("home_assistant")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"entity_count": len(devs),
+		"devices":      s.deps.Engine.Devices(),
+	})
+}
+
+func (s *Server) handleHubMatter(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Matter == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "adapter_unavailable"})
+		return
+	}
+	if r.Method == http.MethodDelete {
+		s.deps.Matter.Disconnect()
+		if s.deps.Store != nil {
+			_ = s.deps.Store.ClearMatter()
+		}
+		s.deps.Engine.SyncHubDevices("matter", nil)
+		s.broadcastHubUpdate("matter")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, "POST, DELETE")
+		return
+	}
+	var req struct {
+		WSURL string `json:"ws_url"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json", "message": err.Error()})
+		return
+	}
+	devs, err := s.deps.Matter.Configure(r.Context(), req.WSURL)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "matter_connect_failed", "message": err.Error()})
+		return
+	}
+	if s.deps.Store != nil {
+		_ = s.deps.Store.SetMatter(req.WSURL)
+	}
+	s.deps.Engine.SyncHubDevices("matter", devs)
+	s.broadcastHubUpdate("matter")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"node_count": len(devs),
+		"devices":    s.deps.Engine.Devices(),
+	})
+}
+
+func (s *Server) handleHubMiIO(w http.ResponseWriter, r *http.Request, itemID string) {
+	if r.Method == http.MethodDelete {
+		if itemID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_id"})
+			return
+		}
+		if s.deps.Store != nil {
+			_ = s.deps.Store.DeleteMiIO(itemID)
+		}
+		s.syncStoredMiIODevices()
+		s.broadcastHubUpdate("miio")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": itemID})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, "POST, DELETE")
+		return
+	}
+	var req struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		IP    string `json:"ip"`
+		Port  int    `json:"port"`
+		Token string `json:"token"`
+		Model string `json:"model"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json", "message": err.Error()})
+		return
+	}
+	if strings.TrimSpace(req.IP) == "" || len(strings.TrimSpace(req.Token)) != 32 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_miio_config", "message": "ip and 32-hex miio token are required"})
+		return
+	}
+	var did uint32
+	model := strings.TrimSpace(req.Model)
+	if s.deps.MiIO != nil {
+		if gotDID, gotModel, _, err := s.deps.MiIO.ProbeAndInfo(r.Context(), req.IP, req.Port, req.Token); err == nil {
+			did = gotDID
+			if model == "" {
+				model = gotModel
+			}
+		} else {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "miio_probe_failed", "message": err.Error()})
+			return
+		}
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		id = "miio-" + strings.ReplaceAll(req.IP, ".", "-")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = firstNonEmptyStr(model, "Mi Home ("+req.IP+")")
+	}
+	if s.deps.Store != nil {
+		if err := s.deps.Store.UpsertMiIO(store.MiIODeviceCreds{
+			ID: id, Name: name, IP: req.IP, Token: strings.TrimSpace(req.Token), DID: did, Model: model,
+		}); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "store_failed", "message": err.Error()})
+			return
+		}
+	}
+	s.syncStoredMiIODevices()
+	s.broadcastHubUpdate("miio")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id, "model": model, "did": did})
+}
+
+func (s *Server) handleHubONVIF(w http.ResponseWriter, r *http.Request, itemID string) {
+	if r.Method == http.MethodDelete {
+		if itemID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_id"})
+			return
+		}
+		if s.deps.Store != nil {
+			_ = s.deps.Store.DeleteONVIF(itemID)
+		}
+		if s.deps.Stream != nil {
+			s.deps.Stream.UnregisterSource(itemID)
+		}
+		s.syncStoredONVIFCameras()
+		s.broadcastHubUpdate("onvif")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": itemID})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, "POST, DELETE")
+		return
+	}
+	var req struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Host     string `json:"host"`
+		Port     int    `json:"port"`
+		XAddr    string `json:"xaddr"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+		RTSPURL  string `json:"rtsp_url"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json", "message": err.Error()})
+		return
+	}
+	if strings.TrimSpace(req.Host) == "" && strings.TrimSpace(req.XAddr) == "" && strings.TrimSpace(req.RTSPURL) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_onvif_config", "message": "host, xaddr, or rtsp_url is required"})
+		return
+	}
+	if req.Port <= 0 {
+		req.Port = 80
+	}
+	cam := store.ONVIFCameraCreds{
+		ID:       strings.TrimSpace(req.ID),
+		Name:     strings.TrimSpace(req.Name),
+		Host:     strings.TrimSpace(req.Host),
+		Port:     req.Port,
+		XAddr:    strings.TrimSpace(req.XAddr),
+		Username: strings.TrimSpace(req.Username),
+		Password: req.Password,
+		RTSPURL:  strings.TrimSpace(req.RTSPURL),
+	}
+
+	if cam.RTSPURL != "" {
+		if err := config.ValidateStreamURL(cam.RTSPURL); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_rtsp_url", "message": err.Error()})
+			return
+		}
+	} else if s.deps.ONVIF != nil {
+		xaddr := cam.XAddr
+		if xaddr == "" && cam.Host != "" {
+			xaddr = fmt.Sprintf("http://%s/onvif/device_service", net.JoinHostPort(cam.Host, fmt.Sprintf("%d", cam.Port)))
+		}
+		probe, err := s.deps.ONVIF.ProbeCamera(r.Context(), xaddr, cam.Username, cam.Password)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "onvif_probe_failed", "message": err.Error()})
+			return
+		}
+		cam.XAddr = probe.DeviceXAddr
+		cam.ProfileToken = probe.ProfileToken
+		cam.RTSPURL = probe.RTSPURL
+		cam.SnapshotURL = probe.SnapshotURL
+		cam.HasPTZ = probe.HasPTZ
+		cam.PTZXAddr = probe.PTZXAddr
+	}
+
+	if cam.ID == "" {
+		cam.ID = "onvif-" + strings.ReplaceAll(firstNonEmptyStr(cam.Host, "cam"), ".", "-")
+	}
+	if cam.Name == "" {
+		cam.Name = "ONVIF Camera (" + firstNonEmptyStr(cam.Host, cam.ID) + ")"
+	}
+	if s.deps.Store != nil {
+		if err := s.deps.Store.UpsertONVIF(cam); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "store_failed", "message": err.Error()})
+			return
+		}
+	}
+	s.syncStoredONVIFCameras()
+	s.broadcastHubUpdate("onvif")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"id":         cam.ID,
+		"has_stream": cam.RTSPURL != "",
+		"has_ptz":    cam.HasPTZ,
+	})
+}
+
+func (s *Server) handleHubTV(w http.ResponseWriter, r *http.Request, itemID string) {
+	if r.Method == http.MethodDelete {
+		if itemID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_id"})
+			return
+		}
+		if s.deps.Store != nil {
+			_ = s.deps.Store.DeleteSmartTV(itemID)
+		}
+		s.syncStoredTVs()
+		s.broadcastHubUpdate("tv")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": itemID})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, "POST, DELETE")
+		return
+	}
+	var req struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Protocol  string `json:"protocol"`
+		Host      string `json:"host"`
+		Port      int    `json:"port"`
+		ClientKey string `json:"client_key"`
+		Token     string `json:"token"`
+		MAC       string `json:"mac"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json", "message": err.Error()})
+		return
+	}
+	proto := strings.ToLower(strings.TrimSpace(req.Protocol))
+	if req.Host == "" || (proto != "webos" && proto != "tizen" && proto != "chromecast" && proto != "airplay") {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_tv_config", "message": "host and protocol (webos|tizen|chromecast|airplay) are required"})
+		return
+	}
+	tv := store.SmartTVCreds{
+		ID:        strings.TrimSpace(req.ID),
+		Name:      strings.TrimSpace(req.Name),
+		Protocol:  proto,
+		Host:      strings.TrimSpace(req.Host),
+		Port:      req.Port,
+		ClientKey: strings.TrimSpace(req.ClientKey),
+		Token:     strings.TrimSpace(req.Token),
+		MAC:       discovery.NormalizeMAC(req.MAC),
+	}
+
+	switch proto {
+	case "webos":
+		if tv.Port <= 0 {
+			tv.Port = 3000
+		}
+		if s.deps.WebOS != nil {
+			key, err := s.deps.WebOS.Pair(r.Context(), tv.Host, tv.Port, tv.ClientKey)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "webos_pair_failed", "message": err.Error()})
+				return
+			}
+			if key != "" {
+				tv.ClientKey = key
+			}
+		}
+	case "tizen":
+		if tv.Port <= 0 {
+			tv.Port = 8001
+		}
+		if s.deps.Tizen != nil {
+			tok, err := s.deps.Tizen.Pair(r.Context(), tv.Host, tv.Port, tv.Token)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "tizen_pair_failed", "message": err.Error()})
+				return
+			}
+			if tok != "" {
+				tv.Token = tok
+			}
+		}
+	case "chromecast":
+		if tv.Port <= 0 {
+			tv.Port = 8009
+		}
+	case "airplay":
+		if tv.Port <= 0 {
+			tv.Port = 7000
+		}
+	}
+
+	if tv.ID == "" {
+		tv.ID = proto + "-" + strings.ReplaceAll(tv.Host, ".", "-")
+	}
+	if tv.Name == "" {
+		tv.Name = strings.ToUpper(proto) + " TV (" + tv.Host + ")"
+	}
+	if s.deps.Store != nil {
+		_ = s.deps.Store.UpsertSmartTV(tv)
+	}
+	s.syncStoredTVs()
+	s.broadcastHubUpdate("tv")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": tv.ID, "protocol": tv.Protocol, "paired": true})
+}
+
+func (s *Server) handleHubCompute(w http.ResponseWriter, r *http.Request, itemID string) {
+	if r.Method == http.MethodDelete {
+		if itemID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_id"})
+			return
+		}
+		if s.deps.Store != nil {
+			_ = s.deps.Store.DeleteComputeHost(itemID)
+		}
+		s.syncStoredComputeHosts()
+		s.broadcastHubUpdate("compute")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": itemID})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, "POST, DELETE")
+		return
+	}
+	var req struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Protocol string `json:"protocol"`
+		Host     string `json:"host"`
+		Port     int    `json:"port"`
+		User     string `json:"user"`
+		MAC      string `json:"mac"`
+	}
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json", "message": err.Error()})
+		return
+	}
+	proto := strings.ToLower(strings.TrimSpace(req.Protocol))
+	if proto != "ssh" && proto != "adb" && proto != "wol" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_compute_config", "message": "protocol must be ssh, adb, or wol"})
+		return
+	}
+	if req.Port <= 0 {
+		if proto == "ssh" {
+			req.Port = 22
+		} else if proto == "adb" {
+			req.Port = 5555
+		}
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		id = proto + "-" + strings.ReplaceAll(firstNonEmptyStr(req.Host, req.MAC), ".", "-")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = strings.ToUpper(proto) + " Host (" + firstNonEmptyStr(req.Host, req.MAC) + ")"
+	}
+	h := store.ComputeHostCreds{
+		ID:       id,
+		Name:     name,
+		Protocol: proto,
+		Host:     strings.TrimSpace(req.Host),
+		Port:     req.Port,
+		User:     strings.TrimSpace(req.User),
+		MAC:      discovery.NormalizeMAC(req.MAC),
+	}
+	if s.deps.Store != nil {
+		_ = s.deps.Store.UpsertComputeHost(h)
+	}
+	s.syncStoredComputeHosts()
+	s.broadcastHubUpdate("compute")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": h.ID})
+}
+
+func (s *Server) handleAnchorsRoot(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.requireAuth("telemetry:read", func(w http.ResponseWriter, r *http.Request) {
+			var list []store.SpatialAnchor
+			if s.deps.Store != nil {
+				list = s.deps.Store.Anchors()
+			}
+			if list == nil {
+				list = []store.SpatialAnchor{}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"anchors": list})
+		})(w, r)
+	case http.MethodPost:
+		s.requireAuth("config:write", func(w http.ResponseWriter, r *http.Request) {
+			if s.deps.Store == nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "store_unavailable"})
+				return
+			}
+			var req store.SpatialAnchor
+			if err := decodeJSONBody(r, &req); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json", "message": err.Error()})
+				return
+			}
+			saved, err := s.deps.Store.UpsertAnchor(req)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_anchor", "message": err.Error()})
+				return
+			}
+			s.broadcastHubUpdate("anchors")
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "anchor": saved})
+		})(w, r)
+	default:
+		writeMethodNotAllowed(w, "GET, POST")
+	}
+}
+
+func (s *Server) handleAnchorDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeMethodNotAllowed(w, http.MethodDelete)
+		return
+	}
+	deviceID := strings.TrimPrefix(r.URL.Path, "/api/v1/anchors/")
+	if deviceID == "" || strings.Contains(deviceID, "/") {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_device_id"})
+		return
+	}
+	if s.deps.Store != nil {
+		_ = s.deps.Store.DeleteAnchor(deviceID)
+	}
+	s.broadcastHubUpdate("anchors")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "device_id": deviceID})
 }
 
 func (s *Server) handleMJPEGStream(w http.ResponseWriter, r *http.Request) {
@@ -412,7 +1141,6 @@ func (s *Server) handleTelemetryWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.Close()
 
-	// Send initial full telemetry snapshot immediately on connect.
 	if err := ws.WriteJSON(s.deps.Hub.SnapshotEnvelope()); err != nil {
 		return
 	}
@@ -461,9 +1189,138 @@ func (s *Server) handleTelemetryWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// SyncPersistedHubs syncs all user-paired MiIO, ONVIF, SmartTV, and Compute devices from Store into Engine & Stream.
+func (s *Server) SyncPersistedHubs() {
+	s.syncStoredMiIODevices()
+	s.syncStoredONVIFCameras()
+	s.syncStoredTVs()
+	s.syncStoredComputeHosts()
+}
+
+func (s *Server) syncStoredMiIODevices() {
+	if s.deps.Store == nil {
+		return
+	}
+	var out []adapters.HubDevice
+	for _, m := range s.deps.Store.Credentials().MiIODevices {
+		out = append(out, adapters.HubDevice{
+			ID:               m.ID,
+			Name:             m.Name,
+			Kind:             "smart_node",
+			Subtitle:         "Mi Home (miIO) · " + firstNonEmptyStr(m.Model, m.IP),
+			Protocol:         "miio",
+			Protocols:        []string{"miio"},
+			OnboardingStatus: discovery.StatusConfigured,
+			Host:             m.IP,
+			IP:               m.IP,
+			Port:             54321,
+			Model:            m.Model,
+			Actions:          adapters.DefaultActionsForDiscovered(discovery.Device{Protocol: "miio"}),
+		})
+	}
+	s.deps.Engine.SyncHubDevices("miio", out)
+}
+
+func (s *Server) syncStoredONVIFCameras() {
+	if s.deps.Store == nil {
+		return
+	}
+	var out []adapters.HubDevice
+	for _, c := range s.deps.Store.Credentials().ONVIFCameras {
+		if s.deps.Stream != nil && (c.RTSPURL != "" || c.SnapshotURL != "") {
+			_ = s.deps.Stream.RegisterSource(c.ID, stream.SourceConfig{
+				StreamURL:   adapters.InjectURLCredentials(c.RTSPURL, c.Username, c.Password),
+				SnapshotURL: c.SnapshotURL,
+				Username:    c.Username,
+				Password:    c.Password,
+			})
+		}
+		out = append(out, adapters.HubDevice{
+			ID:               c.ID,
+			Name:             c.Name,
+			Kind:             "camera",
+			Subtitle:         "ONVIF / RTSP · " + firstNonEmptyStr(c.Host, c.ID),
+			Protocol:         "onvif",
+			Protocols:        []string{"onvif", "rtsp"},
+			OnboardingStatus: discovery.StatusConfigured,
+			Host:             c.Host,
+			IP:               c.Host,
+			Port:             c.Port,
+			HasVideo:         c.RTSPURL != "" || c.SnapshotURL != "",
+			RTSPURL:          c.RTSPURL,
+			Actions:          adapters.DefaultActionsForDiscovered(discovery.Device{Protocol: "onvif"}),
+		})
+	}
+	s.deps.Engine.SyncHubDevices("onvif", out)
+}
+
+func (s *Server) syncStoredTVs() {
+	if s.deps.Store == nil {
+		return
+	}
+	var out []adapters.HubDevice
+	for _, tv := range s.deps.Store.Credentials().SmartTVs {
+		out = append(out, adapters.HubDevice{
+			ID:               tv.ID,
+			Name:             tv.Name,
+			Kind:             "tv",
+			Subtitle:         strings.ToUpper(tv.Protocol) + " · " + tv.Host,
+			Protocol:         tv.Protocol,
+			Protocols:        []string{tv.Protocol},
+			OnboardingStatus: discovery.StatusConfigured,
+			Host:             tv.Host,
+			IP:               tv.Host,
+			Port:             tv.Port,
+			MAC:              tv.MAC,
+			Actions:          adapters.DefaultActionsForDiscovered(discovery.Device{Protocol: tv.Protocol, MAC: tv.MAC}),
+		})
+	}
+	s.deps.Engine.SyncHubDevices("tv", out)
+}
+
+func (s *Server) syncStoredComputeHosts() {
+	if s.deps.Store == nil {
+		return
+	}
+	var out []adapters.HubDevice
+	for _, h := range s.deps.Store.Credentials().ComputeHosts {
+		out = append(out, adapters.HubDevice{
+			ID:               h.ID,
+			Name:             h.Name,
+			Kind:             "compute",
+			Subtitle:         strings.ToUpper(h.Protocol) + " · " + firstNonEmptyStr(h.Host, h.MAC),
+			Protocol:         h.Protocol,
+			Protocols:        []string{h.Protocol},
+			OnboardingStatus: discovery.StatusConfigured,
+			Host:             h.Host,
+			IP:               h.Host,
+			Port:             h.Port,
+			MAC:              h.MAC,
+			Actions:          adapters.DefaultActionsForDiscovered(discovery.Device{Protocol: h.Protocol, MAC: h.MAC}),
+		})
+	}
+	s.deps.Engine.SyncHubDevices("compute", out)
+}
+
+func (s *Server) broadcastHubUpdate(hub string) {
+	if s.deps.Hub != nil {
+		s.deps.Hub.BroadcastDiscoveryUpdate(map[string]any{
+			"hub":        hub,
+			"updated_at": time.Now().UTC().Format(time.RFC3339),
+		})
+	}
+}
+
+func firstNonEmptyStr(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
 func decodeJSONBody(r *http.Request, dst any) error {
 	defer r.Body.Close()
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<10))
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 128<<10))
 	if err := dec.Decode(dst); err != nil {
 		return err
 	}

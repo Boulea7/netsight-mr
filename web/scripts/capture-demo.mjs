@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * NetSight MR WebSpatial Playwright Verification & Visual Capture Script
+ * NetSight MR WebSpatial Playwright Verification & Visual Capture Script (v2 Truthful UI)
  *
  * Starts Vite preview, verifies zero console/page errors across Cyber-Optics & ctOS Minimal
- * themes, validates >=60px hit targets, live Bezier Data Tether SVG paths, Signal Action Deck
- * execution, RAM deduction, cooldown rings, and Tier-3 hold-to-confirm isolation, then writes
- * crisp PNG screenshots + a short .webm interaction video into --out-dir.
+ * themes and zh-CN / en-US locales, validates <= 3 rail views and >= 60px hit targets,
+ * captures the truthful unpaired Kiroshi onboarding stage, 4-stage onboarding wizard,
+ * and (when a live bridge is running at --bridge-url or 127.0.0.1:9477) real paired devices.
  */
 
 import { spawn } from 'node:child_process'
@@ -159,6 +159,7 @@ async function main() {
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
       deviceScaleFactor: 2,
+      locale: 'zh-CN',
       recordVideo: {
         dir: videoTmpDir,
         size: { width: 1280, height: 800 },
@@ -168,25 +169,31 @@ async function main() {
     const page = await context.newPage()
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
-        consoleErrors.push(msg.text())
+        const txt = msg.text()
+        // Ignore expected connection refused log when local netdeck-bridge is not running
+        if (!txt.includes('ERR_CONNECTION_REFUSED') && !txt.includes('127.0.0.1:9477')) {
+          consoleErrors.push(txt)
+        }
       }
     })
     page.on('pageerror', (err) => {
       pageErrors.push(err.message)
     })
 
-    await page.goto(server.url, { waitUntil: 'networkidle' })
+    await page.goto(server.url, { waitUntil: 'domcontentloaded' })
     await page.waitForSelector('[data-testid="spatial-stage"]')
-    await page.waitForTimeout(450)
+    await page.waitForTimeout(600)
 
     // Verify leading rail has <= 3 views and all rail buttons are >= 60px hit targets
     const railMetrics = await page.evaluate(() => {
       const tabs = Array.from(document.querySelectorAll('[role="tab"]'))
       const railBtns = Array.from(document.querySelectorAll('.rail-btn'))
+      const canvasCount = document.querySelectorAll('canvas').length
       return {
         tabCount: tabs.length,
         minHitHeight: Math.min(...railBtns.map((el) => el.getBoundingClientRect().height)),
         minHitWidth: Math.min(...railBtns.map((el) => el.getBoundingClientRect().width)),
+        canvasCount,
       }
     })
     if (railMetrics.tabCount > 3) {
@@ -195,106 +202,69 @@ async function main() {
     if (railMetrics.minHitHeight < 60 || railMetrics.minHitWidth < 60) {
       throw new Error(`Rail hit target below 60px: ${JSON.stringify(railMetrics)}`)
     }
-
-    // Brief gaze-hover dwell demonstration on Workstation Mac before click-lock
-    await page.hover('[data-testid="device-node-workstation-mac"]')
-    await page.waitForTimeout(320)
-    await page.click('[data-testid="device-node-workstation-mac"]')
-    await page.waitForSelector('[data-testid="signal-action-deck"]')
-    await page.waitForSelector('[data-testid="live-device-feed"]')
-    await page.waitForSelector('[data-testid="bezier-tether"]')
-    await page.waitForTimeout(450)
-
-    // Verify live Bezier Data Tether SVG paths & >=60px Signal Deck buttons
-    const tetherAndDeckCheck = await page.evaluate(() => {
-      const feedPath = document.querySelector('[data-testid="tether-path-feed"]')?.getAttribute('d') || ''
-      const deckPath = document.querySelector('[data-testid="tether-path-deck"]')?.getAttribute('d') || ''
-      const actionBtns = Array.from(document.querySelectorAll('.signal-action-btn'))
-      const minActionHeight = Math.min(...actionBtns.map((el) => el.getBoundingClientRect().height))
-      return { feedPath, deckPath, actionCount: actionBtns.length, minActionHeight }
-    })
-    if (!tetherAndDeckCheck.feedPath.includes('C') || !tetherAndDeckCheck.deckPath.includes('C')) {
-      throw new Error(`Expected cubic Bezier tether paths, got: ${JSON.stringify(tetherAndDeckCheck)}`)
-    }
-    if (tetherAndDeckCheck.minActionHeight < 60) {
-      throw new Error(`Signal action hit target below 60px: ${tetherAndDeckCheck.minActionHeight}`)
+    if (railMetrics.canvasCount > 0) {
+      throw new Error(`Expected zero fake <canvas> elements, found ${railMetrics.canvasCount}`)
     }
 
-    // Screenshot 1: Cyber-Optics locked on Workstation Mac with Tether + Live Feed + Signal Deck
-    const shot1 = path.join(outDir, 'netsight-01-cyber-stage.png')
+    // Screenshot 1: Truthful Kiroshi Stage in default Simplified Chinese (zh-CN)
+    const shot1 = path.join(outDir, 'netsight-01-kiroshi-stage-zh.png')
     await page.screenshot({ path: shot1 })
-    screenshots.push({ path: shot1, caption: 'Cyber-Optics MR HUD locked with live Bézier tether' })
+    screenshots.push({ path: shot1, caption: 'Kiroshi Optics truthful onboarding stage (zh-CN)' })
 
-    // Execute Tier-1 Snapshot & Tier-2 Trigger Dim
-    await page.click('[data-testid="action-btn-snapshot"]')
-    await page.waitForTimeout(350)
-    await page.click('[data-testid="action-btn-trigger-dim"]')
-    await page.waitForTimeout(450)
-
-    const ramTextAfterExec = await page.textContent('[data-testid="ram-budget-value"]')
-    if (!ramTextAfterExec || ramTextAfterExec.startsWith('12/')) {
-      throw new Error(`Expected RAM deduction after executing actions, got "${ramTextAfterExec}"`)
+    // If a live local bridge is running and auto-pair is ready, pair with 1 tap!
+    const autoPairBtn = page.locator('[data-testid="stage-auto-pair-btn"]')
+    const liveBridgePaired = await autoPairBtn.isVisible().catch(() => false)
+    if (liveBridgePaired) {
+      await autoPairBtn.click()
+      await page.waitForTimeout(800)
+      const shotLive = path.join(outDir, 'netsight-02-live-bridge-stage.png')
+      await page.screenshot({ path: shotLive })
+      screenshots.push({ path: shotLive, caption: 'Live Mac Companion Bridge paired stage' })
     }
 
-    // Screenshot 2: Cyber-Optics active cooldown rings, RAM spend, and execution readout
-    const shot2 = path.join(outDir, 'netsight-02-cyber-exec.png')
+    // Open 4-Stage Guided Onboarding Wizard
+    await page.click('[data-testid="rail-view-bridge"]')
+    await page.waitForSelector('[data-testid="bridge-connect-view"]')
+    await page.waitForTimeout(350)
+
+    // Screenshot 2: Stage 0 Live LAN Radar
+    const shot2 = path.join(outDir, 'netsight-02-wizard-stage0-radar.png')
     await page.screenshot({ path: shot2 })
-    screenshots.push({ path: shot2, caption: 'Signal Deck execution with RAM spend and cooldown rings' })
+    screenshots.push({ path: shot2, caption: 'Stage 0 Live LAN Radar onboarding view' })
 
-    // Switch to ctOS Minimal aesthetic & lock onto Room Lighting Node -> Trigger Dim
-    await page.click('[data-testid="theme-toggle-btn"]')
+    // Stage 1 Bridge Pair & Stage 2 Protocol Hubs
+    await page.click('[data-testid="wizard-stage-1-btn"]')
     await page.waitForTimeout(300)
-    const themeAttr = await page.getAttribute('[data-testid="netsight-shell"]', 'data-theme')
-    if (themeAttr !== 'ctos-minimal') {
-      throw new Error(`Expected ctos-minimal theme, got ${themeAttr}`)
-    }
-
-    await page.click('[data-testid="device-node-room-lighting"]')
-    await page.waitForTimeout(350)
-    await page.click('[data-testid="action-btn-trigger-dim"]')
-    await page.waitForTimeout(550)
-
-    // Screenshot 3: ctOS Minimal theme with dimmed Room Lighting Node & luminaire live feed
-    const shot3 = path.join(outDir, 'netsight-03-ctos-lighting.png')
+    const shot3 = path.join(outDir, 'netsight-03-wizard-stage1-pair.png')
     await page.screenshot({ path: shot3 })
-    screenshots.push({ path: shot3, caption: 'ctOS Minimal glass theme dimming Room Lighting Node' })
+    screenshots.push({ path: shot3, caption: 'Stage 1 Mac Companion Bridge auto-pair & LAN claim' })
 
-    // Switch back to Cyber-Optics, lock Camera Uplink, and complete Tier-3 Hold-to-Confirm Isolate Node
+    // Toggle to English (en-US) + ctOS Minimal theme
+    await page.click('[data-testid="locale-toggle-btn"]')
     await page.click('[data-testid="theme-toggle-btn"]')
-    await page.waitForTimeout(250)
-    await page.click('[data-testid="device-node-camera-uplink"]')
+    await page.click('[data-testid="wizard-stage-2-btn"]')
     await page.waitForTimeout(350)
 
-    // Wait briefly so RAM recharges above 6 if needed
-    await page.waitForFunction(() => {
-      const txt = document.querySelector('[data-testid="ram-budget-value"]')?.textContent || '0/12'
-      return parseInt(txt, 10) >= 6
-    }, { timeout: 10000 })
-
-    const isolateBtn = page.locator('[data-testid="action-btn-isolate-node"]')
-    const box = await isolateBtn.boundingBox()
-    if (!box) throw new Error('Isolate Node button bounding box missing')
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.down()
-    await page.waitForTimeout(1350)
-    await page.mouse.up()
-    await page.waitForTimeout(450)
-
-    const resultText = await page.textContent('[data-testid="deck-result-bar"]')
-    if (!resultText || !resultText.toLowerCase().includes('quarantined')) {
-      throw new Error(`Expected Tier-3 Isolate Node confirmation result, got: "${resultText}"`)
+    const shellState = await page.evaluate(() => {
+      const shell = document.querySelector('[data-testid="netsight-shell"]')
+      return {
+        theme: shell?.getAttribute('data-theme'),
+        locale: shell?.getAttribute('data-locale'),
+      }
+    })
+    if (shellState.theme !== 'ctos-minimal' || shellState.locale !== 'en-US') {
+      throw new Error(`Expected ctos-minimal + en-US after toggles, got ${JSON.stringify(shellState)}`)
     }
 
-    // Screenshot 4: Cyber-Optics Tier-3 Hold-to-Confirm Quarantine Active
-    const shot4 = path.join(outDir, 'netsight-04-tier3-isolate.png')
+    const shot4 = path.join(outDir, 'netsight-04-ctos-en-stage2-hubs.png')
     await page.screenshot({ path: shot4 })
-    screenshots.push({ path: shot4, caption: 'Tier-3 hold-to-confirm isolation on Camera Uplink' })
+    screenshots.push({ path: shot4, caption: 'ctOS Minimal theme + English Stage 2 Protocol Hubs' })
 
     const video = page.video()
     await context.close()
     if (video) {
       const rawPath = await video.path()
-      const finalVideoPath = path.join(outDir, 'netsight-demo.webm')
+      const finalVideoPath = path.join(outDir, 'netsight-v2-capture.webm')
       fs.copyFileSync(rawPath, finalVideoPath)
       recordedVideoPath = finalVideoPath
     }
@@ -310,15 +280,11 @@ async function main() {
         {
           ok: true,
           url: server.url,
+          liveBridgePaired,
           consoleErrors: 0,
           pageErrors: 0,
           railMetrics,
-          tetherAndDeckCheck: {
-            actionCount: tetherAndDeckCheck.actionCount,
-            minActionHeight: Math.round(tetherAndDeckCheck.minActionHeight),
-            hasFeedBezier: true,
-            hasDeckBezier: true,
-          },
+          shellState,
           screenshots,
           video: recordedVideoPath,
         },

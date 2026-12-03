@@ -1,5 +1,5 @@
 /* NetSight MR — Spatial Ergonomics & Dual Aesthetic Cloud Crystal Design Tokens
- * Strictly zero opaque #fff / #000 solid window slabs (CE-001 compliant).
+ * Strictly zero opaque #fff / #000 solid window slabs.
  * Root spatial stage uses --xr-background-material: transparent; floating HUD cards use translucent Cloud Crystal glass.
  */
 
@@ -14,22 +14,23 @@
   --sp-radius-outer: 24px;
   --sp-radius-inner: 16px;
   --sp-radius-pill: 999px;
+  --sp-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Typography — clean geometric sans + tabular cyber monospace (zero proprietary copyrighted fonts) */
-  --font-sans: "SF Pro Display", "Space Grotesk", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  /* Typography — clean geometric sans + CJK + tabular cyber monospace */
+  --font-sans: "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
 
-  /* Default: Cyber-Optics (Amber / Cyan) */
-  --ns-stage-bg: radial-gradient(circle at 46% 32%, rgba(20, 44, 68, 0.78) 0%, rgba(10, 19, 31, 0.88) 54%, rgba(7, 12, 20, 0.94) 100%);
-  --ns-glass-bg: rgba(12, 21, 34, 0.72);
-  --ns-glass-bg-elevated: rgba(15, 27, 43, 0.82);
-  --ns-glass-border: rgba(54, 229, 255, 0.28);
-  --ns-glass-border-strong: rgba(255, 174, 43, 0.56);
-  --ns-glass-shadow: 0 22px 54px rgba(3, 8, 16, 0.52), inset 0 1px 0 rgba(190, 240, 255, 0.14);
+  /* Default: Kiroshi Cyber-Optics (Deep Obsidian Glass + Electric Cyan / Tactical Amber) */
+  --ns-stage-bg: radial-gradient(circle at 46% 32%, rgba(20, 44, 68, 0.8) 0%, rgba(10, 19, 31, 0.9) 54%, rgba(7, 12, 20, 0.95) 100%);
+  --ns-glass-bg: rgba(12, 21, 34, 0.74);
+  --ns-glass-bg-elevated: rgba(15, 27, 43, 0.84);
+  --ns-glass-border: rgba(54, 229, 255, 0.3);
+  --ns-glass-border-strong: rgba(255, 174, 43, 0.58);
+  --ns-glass-shadow: 0 22px 54px rgba(3, 8, 16, 0.54), inset 0 1px 0 rgba(190, 240, 255, 0.16);
 
   --ns-text-primary: rgba(235, 247, 255, 0.96);
-  --ns-text-secondary: rgba(164, 202, 224, 0.84);
-  --ns-text-muted: rgba(122, 162, 188, 0.76);
+  --ns-text-secondary: rgba(164, 202, 224, 0.86);
+  --ns-text-muted: rgba(122, 162, 188, 0.78);
 
   --ns-cyan: #36e5ff;
   --ns-cyan-soft: rgba(54, 229, 255, 0.16);
@@ -42,36 +43,36 @@
 
   --ns-room-line: rgba(54, 229, 255, 0.18);
   --ns-room-ring: rgba(255, 174, 43, 0.22);
-  --ns-surface-tile: rgba(18, 32, 50, 0.62);
-  --ns-surface-hover: rgba(26, 47, 72, 0.78);
+  --ns-surface-tile: rgba(18, 32, 50, 0.64);
+  --ns-surface-hover: rgba(26, 47, 72, 0.82);
 }
 
-/* Dual Aesthetic #2: ctOS Minimal (Crisp White / Cyan Frosted Cloud Crystal) */
+/* Dual Aesthetic #2: Watch Dogs ctOS Minimal (Crisp White / Cyan Frosted Cloud Crystal) */
 :root[data-theme="ctos-minimal"],
 [data-theme="ctos-minimal"] {
   color-scheme: light;
-  --ns-stage-bg: radial-gradient(circle at 46% 28%, rgba(223, 236, 248, 0.86) 0%, rgba(202, 221, 238, 0.88) 54%, rgba(182, 204, 224, 0.92) 100%);
-  --ns-glass-bg: rgba(242, 248, 253, 0.76);
-  --ns-glass-bg-elevated: rgba(246, 251, 255, 0.86);
-  --ns-glass-border: rgba(0, 140, 200, 0.28);
-  --ns-glass-border-strong: rgba(0, 140, 200, 0.62);
-  --ns-glass-shadow: 0 20px 48px rgba(15, 38, 62, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --ns-stage-bg: radial-gradient(circle at 46% 28%, rgba(223, 236, 248, 0.88) 0%, rgba(202, 221, 238, 0.9) 54%, rgba(182, 204, 224, 0.94) 100%);
+  --ns-glass-bg: rgba(242, 248, 253, 0.78);
+  --ns-glass-bg-elevated: rgba(246, 251, 255, 0.88);
+  --ns-glass-border: rgba(0, 140, 200, 0.3);
+  --ns-glass-border-strong: rgba(0, 140, 200, 0.64);
+  --ns-glass-shadow: 0 20px 48px rgba(15, 38, 62, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.72);
 
   --ns-text-primary: rgba(15, 30, 48, 0.96);
   --ns-text-secondary: rgba(39, 68, 96, 0.86);
-  --ns-text-muted: rgba(70, 102, 130, 0.8);
+  --ns-text-muted: rgba(70, 102, 130, 0.82);
 
   --ns-cyan: #008cc8;
   --ns-cyan-soft: rgba(0, 140, 200, 0.14);
   --ns-amber: #0ca678;
   --ns-amber-soft: rgba(12, 166, 120, 0.14);
   --ns-emerald: #0ca678;
-  --ns-emerald-soft: rgba(12, 166, 120, 0.15);
+  --ns-emerald-soft: rgba(12, 166, 120, 0.16);
   --ns-danger: #d9385a;
   --ns-danger-soft: rgba(217, 56, 90, 0.14);
 
   --ns-room-line: rgba(17, 68, 108, 0.18);
   --ns-room-ring: rgba(0, 140, 200, 0.24);
-  --ns-surface-tile: rgba(232, 243, 252, 0.76);
-  --ns-surface-hover: rgba(218, 236, 250, 0.9);
+  --ns-surface-tile: rgba(232, 243, 252, 0.78);
+  --ns-surface-hover: rgba(218, 236, 250, 0.92);
 }

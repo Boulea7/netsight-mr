@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Config defines the runtime configuration and explicit Signal Action allowlist.
+// Config defines the live runtime configuration and optional explicit Signal Action allowlist.
 type Config struct {
 	Server    ServerConfig    `json:"server"`
 	MDNS      MDNSConfig      `json:"mdns"`
@@ -38,12 +38,16 @@ type RAMBudgetConfig struct {
 	RechargePerSec float64 `json:"recharge_per_sec"`
 }
 
-// DeviceConfig declares one physical or simulated spatial device node.
+// DeviceConfig declares one explicitly allowlisted physical device node in YAML.
 type DeviceConfig struct {
 	ID           string         `json:"id"`
 	Name         string         `json:"name"`
 	Kind         string         `json:"kind"`
 	Subtitle     string         `json:"subtitle"`
+	Protocol     string         `json:"protocol,omitempty"`
+	Host         string         `json:"host,omitempty"`
+	Port         int            `json:"port,omitempty"`
+	MAC          string         `json:"mac,omitempty"`
 	StreamSource string         `json:"stream_source,omitempty"`
 	Actions      []ActionConfig `json:"actions"`
 }
@@ -79,14 +83,26 @@ func TierLabel(tier int) string {
 }
 
 var allowedHandlers = map[string]bool{
-	"telemetry": true,
-	"snapshot":  true,
-	"display":   true,
-	"media":     true,
-	"webhook":   true,
-	"spacepro":  true,
-	"shell":     true,
-	"simgrid":   true,
+	"telemetry":     true,
+	"snapshot":      true,
+	"local_host":    true,
+	"display":       true,
+	"ddc":           true,
+	"media":         true,
+	"webhook":       true,
+	"spacepro":      true,
+	"shell":         true,
+	"homeassistant": true,
+	"matter":        true,
+	"miio":          true,
+	"onvif":         true,
+	"webos":         true,
+	"tizen":         true,
+	"chromecast":    true,
+	"airplay":       true,
+	"ssh":           true,
+	"adb":           true,
+	"wol":           true,
 }
 
 // RegisterAllowedHandler permits an external SignalAdapter handler name in YAML configs.
@@ -113,6 +129,31 @@ var forbiddenShellBinaries = map[string]bool{
 	"reboot":   true,
 	"halt":     true,
 	"poweroff": true,
+}
+
+// DefaultLiveConfig returns a clean live-mode runtime configuration with ZERO synthetic devices.
+// Real devices are populated dynamically by live LAN discovery and configured protocol hubs.
+func DefaultLiveConfig() *Config {
+	cfg := &Config{
+		Server: ServerConfig{
+			Listen:              ":9477",
+			CORSAllowOrigin:     "*",
+			TelemetryIntervalMS: 1000,
+			PairCodeTTLSec:      600,
+			SessionTTLSec:       604800, // 7 days for durable headset pairing
+		},
+		MDNS: MDNSConfig{
+			Enabled:     true,
+			ServiceName: "NetDeck Bridge",
+			ServiceType: "_netsight._tcp",
+		},
+		RAMBudget: RAMBudgetConfig{
+			Max:            12,
+			RechargePerSec: 1.0,
+		},
+	}
+	cfg.ApplyDefaults()
+	return cfg
 }
 
 // LoadFile reads, parses, fills defaults, and strictly validates a YAML/JSON config file.
@@ -146,13 +187,13 @@ func (c *Config) ApplyDefaults() {
 		c.Server.CORSAllowOrigin = "*"
 	}
 	if c.Server.TelemetryIntervalMS <= 0 {
-		c.Server.TelemetryIntervalMS = 500
+		c.Server.TelemetryIntervalMS = 1000
 	}
 	if c.Server.PairCodeTTLSec <= 0 {
 		c.Server.PairCodeTTLSec = 600
 	}
 	if c.Server.SessionTTLSec <= 0 {
-		c.Server.SessionTTLSec = 28800
+		c.Server.SessionTTLSec = 604800
 	}
 	if c.MDNS.ServiceName == "" {
 		c.MDNS.ServiceName = "NetDeck Bridge"
@@ -193,9 +234,6 @@ func (c *Config) Validate() error {
 	}
 	if c.RAMBudget.RechargePerSec <= 0 {
 		return fmt.Errorf("ram_budget.recharge_per_sec must be > 0")
-	}
-	if len(c.Devices) == 0 {
-		return fmt.Errorf("at least one device must be declared in allowlist config")
 	}
 
 	seenDevices := make(map[string]bool, len(c.Devices))
@@ -279,7 +317,7 @@ func validateWebhookAction(deviceID string, a ActionConfig) error {
 	return nil
 }
 
-// ValidateStreamURL enforces safe schemes (http/https/rtsp/rtsps) for relay sources.
+// ValidateStreamURL enforces safe schemes (http/https/rtsp/rtsps) for live video relay sources.
 func ValidateStreamURL(raw string) error {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
@@ -298,241 +336,4 @@ func ValidateStreamURL(raw string) error {
 	default:
 		return fmt.Errorf("unsupported stream_source scheme %q (expected http, https, rtsp, or rtsps)", u.Scheme)
 	}
-}
-
-// DefaultDemoConfig returns the canonical 4-device NetSight MR SimGrid allowlist.
-func DefaultDemoConfig() *Config {
-	cfg := &Config{
-		Server: ServerConfig{
-			Listen:              ":9477",
-			CORSAllowOrigin:     "*",
-			TelemetryIntervalMS: 500,
-			PairCodeTTLSec:      600,
-			SessionTTLSec:       28800,
-		},
-		MDNS: MDNSConfig{
-			Enabled:     true,
-			ServiceName: "NetDeck Bridge",
-			ServiceType: "_netsight._tcp",
-		},
-		RAMBudget: RAMBudgetConfig{
-			Max:            12,
-			RechargePerSec: 1.0,
-		},
-		Devices: []DeviceConfig{
-			{
-				ID:       "workstation-mac",
-				Name:     "Workstation Mac",
-				Kind:     "workstation",
-				Subtitle: "Primary Spatial Compute Host",
-				Actions: []ActionConfig{
-					{
-						ID:          "extract-telemetry",
-						Label:       "Extract Telemetry",
-						Description: "Pull live CPU, memory, GPU, and thermal sensor telemetry",
-						Tier:        1,
-						RAMCost:     2,
-						CooldownSec: 3,
-						Handler:     "telemetry",
-					},
-					{
-						ID:          "capture-snapshot",
-						Label:       "Capture Snapshot",
-						Description: "Capture a fresh tactical frame from the host display",
-						Tier:        1,
-						RAMCost:     2,
-						CooldownSec: 3,
-						Handler:     "snapshot",
-					},
-					{
-						ID:          "display-info",
-						Label:       "Display Info",
-						Description: "Inspect display resolution and brightness profile",
-						Tier:        1,
-						RAMCost:     2,
-						CooldownSec: 4,
-						Handler:     "display",
-						Args:        []string{"info"},
-					},
-					{
-						ID:          "trigger-dim",
-						Label:       "Trigger Dim",
-						Description: "Toggle workstation display dimming for MR pass-through",
-						Tier:        2,
-						RAMCost:     4,
-						CooldownSec: 5,
-						Handler:     "display",
-						Args:        []string{"dim"},
-					},
-					{
-						ID:          "ping-spacepro",
-						Label:       "SpacePro Status",
-						Description: "Probe companion spacepro CLI diagnostics",
-						Tier:        2,
-						RAMCost:     4,
-						CooldownSec: 6,
-						Handler:     "spacepro",
-						Args:        []string{"doctor", "--json"},
-					},
-					{
-						ID:              "lock-terminal",
-						Label:           "Lock Terminal",
-						Description:     "Engage workstation terminal lock (requires hold confirmation)",
-						Tier:            3,
-						RAMCost:         6,
-						CooldownSec:     15,
-						RequiresConfirm: true,
-						Handler:         "simgrid",
-						Args:            []string{"lock-terminal"},
-					},
-				},
-			},
-			{
-				ID:       "console-deck",
-				Name:     "Console Deck",
-				Kind:     "media",
-				Subtitle: "Audio & Media Control Deck",
-				Actions: []ActionConfig{
-					{
-						ID:          "inspect-media",
-						Label:       "Inspect Media",
-						Description: "Read active media track and audio channel state",
-						Tier:        1,
-						RAMCost:     2,
-						CooldownSec: 2,
-						Handler:     "media",
-						Args:        []string{"status"},
-					},
-					{
-						ID:          "media-toggle",
-						Label:       "Toggle Playback",
-						Description: "Play or pause active host media playback",
-						Tier:        2,
-						RAMCost:     4,
-						CooldownSec: 3,
-						Handler:     "media",
-						Args:        []string{"toggle"},
-					},
-					{
-						ID:          "route-audio",
-						Label:       "Route Audio",
-						Description: "Cycle output channel between Headset Spatial and Studio Monitors",
-						Tier:        2,
-						RAMCost:     4,
-						CooldownSec: 5,
-						Handler:     "simgrid",
-						Args:        []string{"route-audio"},
-					},
-					{
-						ID:              "mute-console",
-						Label:           "Mute Console",
-						Description:     "Hard-mute console output (requires hold confirmation)",
-						Tier:            3,
-						RAMCost:         6,
-						CooldownSec:     10,
-						RequiresConfirm: true,
-						Handler:         "media",
-						Args:            []string{"mute"},
-					},
-				},
-			},
-			{
-				ID:       "room-lighting",
-				Name:     "Room Lighting Node",
-				Kind:     "smart_node",
-				Subtitle: "Ambient IoT Environment Controller",
-				Actions: []ActionConfig{
-					{
-						ID:          "inspect-node",
-						Label:       "Inspect Node",
-						Description: "Sample room lux level, power state, and link latency",
-						Tier:        1,
-						RAMCost:     2,
-						CooldownSec: 3,
-						Handler:     "telemetry",
-					},
-					{
-						ID:          "trigger-dim",
-						Label:       "Trigger Dim",
-						Description: "Toggle ambient room lighting between 80% and 25% MR cinema dim",
-						Tier:        2,
-						RAMCost:     4,
-						CooldownSec: 4,
-						Handler:     "simgrid",
-						Args:        []string{"trigger-dim"},
-					},
-					{
-						ID:          "toggle-light",
-						Label:       "Toggle Power",
-						Description: "Switch room ambient circuit on or off",
-						Tier:        2,
-						RAMCost:     4,
-						CooldownSec: 4,
-						Handler:     "simgrid",
-						Args:        []string{"toggle-light"},
-					},
-					{
-						ID:              "isolate-node",
-						Label:           "Isolate Node",
-						Description:     "Quarantine smart node from external automation (requires hold confirmation)",
-						Tier:            3,
-						RAMCost:         6,
-						CooldownSec:     15,
-						RequiresConfirm: true,
-						Handler:         "simgrid",
-						Args:            []string{"isolate-node"},
-					},
-				},
-			},
-			{
-				ID:       "camera-uplink",
-				Name:     "Camera Uplink",
-				Kind:     "camera",
-				Subtitle: "Live Optical Sensor Feed",
-				Actions: []ActionConfig{
-					{
-						ID:          "capture-snapshot",
-						Label:       "Capture Snapshot",
-						Description: "Grab high-contrast JPEG still from the optical feed",
-						Tier:        1,
-						RAMCost:     2,
-						CooldownSec: 3,
-						Handler:     "snapshot",
-					},
-					{
-						ID:          "scan-feed",
-						Label:       "Scan Feed",
-						Description: "Run optical telemetry pass and refresh target overlay",
-						Tier:        1,
-						RAMCost:     2,
-						CooldownSec: 3,
-						Handler:     "telemetry",
-					},
-					{
-						ID:          "mark-frame",
-						Label:       "Mark Frame",
-						Description: "Bookmark current frame in live event log",
-						Tier:        2,
-						RAMCost:     4,
-						CooldownSec: 5,
-						Handler:     "simgrid",
-						Args:        []string{"mark-frame"},
-					},
-					{
-						ID:              "isolate-node",
-						Label:           "Isolate Uplink",
-						Description:     "Suspend optical uplink feed (requires hold confirmation)",
-						Tier:            3,
-						RAMCost:         6,
-						CooldownSec:     15,
-						RequiresConfirm: true,
-						Handler:         "simgrid",
-						Args:            []string{"isolate-node"},
-					},
-				},
-			},
-		},
-	}
-	cfg.ApplyDefaults()
-	return cfg
 }

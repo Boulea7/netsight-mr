@@ -9,14 +9,15 @@ export ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 
 SPATIAL_LINT ?= $(firstword $(wildcard ../pico-space-pro-kit/tools/spatial-lint/cli.mjs))
 OUT_DIR ?= /tmp/netsight-release
+VERSION ?= v0.2.0
 
-.PHONY: help test test-bridge test-web test-android build build-bridge build-web build-android release-artifacts demo lint-spatial audit
+.PHONY: help test test-bridge test-web test-android build build-bridge build-web build-android release-artifacts dev lint-spatial audit
 
 help:
 	@echo "NetSight MR — Available Makefile targets:"
 	@echo "  make test              Run Go bridge, WebSpatial, and Android unit/lint suites"
 	@echo "  make build             Build netdeck-bridge, web dist, and Android debug/release APKs"
-	@echo "  make demo              Boot netdeck-bridge --demo (:9477) + WebSpatial dev UI (:5173)"
+	@echo "  make dev               Boot live netdeck-bridge (:9477) + WebSpatial dev UI (:5173)"
 	@echo "  make lint-spatial      Run PICO OS 6 Spatial UI linter across web/ and android/"
 	@echo "  make audit             Run zero-leak security & repo hygiene audit"
 	@echo "  make release-artifacts Cross-compile netdeck-bridge + package APKs into $(OUT_DIR)"
@@ -35,14 +36,14 @@ test-android:
 build: build-bridge build-web build-android
 
 build-bridge:
-	mkdir -p /tmp/netsight-build
-	cd bridge && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/netsight-build/netdeck-bridge ./cmd/netdeck-bridge
+	mkdir -p bridge/bin
+	cd bridge && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/netdeck-bridge ./cmd/netdeck-bridge
 
 build-web:
 	cd web && npm run build
 
 build-android:
-	cd android && ./gradlew assembleDebug assembleRelease --no-daemon
+	cd android && ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon
 	@ZIPALIGN="$$(find "$(ANDROID_HOME)/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n1)"; \
 	if [ -n "$$ZIPALIGN" ]; then \
 		"$$ZIPALIGN" -c -P 16 4 android/app/build/outputs/apk/debug/app-debug.apk && \
@@ -55,23 +56,21 @@ release-artifacts: build-android
 	cd bridge && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$(OUT_DIR)/netdeck-bridge-darwin-arm64" ./cmd/netdeck-bridge
 	cd bridge && CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$(OUT_DIR)/netdeck-bridge-linux-arm64" ./cmd/netdeck-bridge
 	cd bridge && CGO_ENABLED=0 GOOS=linux  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$(OUT_DIR)/netdeck-bridge-linux-amd64" ./cmd/netdeck-bridge
-	cp android/app/build/outputs/apk/debug/app-debug.apk "$(OUT_DIR)/netsight-mr-v0.1.0-debug.apk"
-	cp android/app/build/outputs/apk/release/app-release.apk "$(OUT_DIR)/netsight-mr-v0.1.0-release.apk"
+	cp android/app/build/outputs/apk/debug/app-debug.apk "$(OUT_DIR)/netsight-mr-$(VERSION)-debug.apk"
+	cp android/app/build/outputs/apk/release/app-release.apk "$(OUT_DIR)/netsight-mr-$(VERSION)-release.apk"
 	cd "$(OUT_DIR)" && \
-		tar -czf netdeck-bridge-v0.1.0-darwin-arm64.tar.gz netdeck-bridge-darwin-arm64 && \
-		tar -czf netdeck-bridge-v0.1.0-linux-arm64.tar.gz netdeck-bridge-linux-arm64 && \
-		tar -czf netdeck-bridge-v0.1.0-linux-amd64.tar.gz netdeck-bridge-linux-amd64 && \
+		tar -czf netdeck-bridge-$(VERSION)-darwin-arm64.tar.gz netdeck-bridge-darwin-arm64 && \
+		tar -czf netdeck-bridge-$(VERSION)-linux-arm64.tar.gz netdeck-bridge-linux-arm64 && \
+		tar -czf netdeck-bridge-$(VERSION)-linux-amd64.tar.gz netdeck-bridge-linux-amd64 && \
 		shasum -a 256 *.apk *.tar.gz > SHA256SUMS.txt
 	@ls -lh "$(OUT_DIR)"
 
-demo:
+dev: build-bridge
 	@set -euo pipefail; \
-	mkdir -p /tmp/netsight-build; \
-	(cd bridge && go build -o /tmp/netsight-build/netdeck-bridge ./cmd/netdeck-bridge); \
-	/tmp/netsight-build/netdeck-bridge --demo --listen :9477 & \
+	./bridge/bin/netdeck-bridge -listen :9477 & \
 	BRIDGE_PID=$$!; \
 	trap 'kill $$BRIDGE_PID 2>/dev/null || true' EXIT INT TERM; \
-	echo "netdeck-bridge --demo running on http://127.0.0.1:9477 (PID $$BRIDGE_PID)"; \
+	echo "netdeck-bridge (live) running on http://127.0.0.1:9477 (PID $$BRIDGE_PID)"; \
 	cd web && npm run dev
 
 lint-spatial:

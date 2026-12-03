@@ -1,20 +1,39 @@
-schema_version: 1
-platform: android_spatial
+# PICO Vibe Lab / PICO Store publishing configuration for NetSight MR on PICO Space Pro.
+# Validate and publish with `pico-release-cli` (or `pico-cli tool exec pico-release`).
+
 app:
-  name: "NetSight MR"
-  package_name: "dev.netsight.mr"
-  version_name: "0.1.0"
-  version_code: 1
-  summary: "Open-source Mixed Reality Device Profiler, Optics HUD, Live Screen Feed & Signal Action Deck for PICO Space Pro."
-  category: "Utilities"
-  license: "MIT"
+  name: NetSight MR
+  slogan: Kiroshi Mixed Reality LAN Scanner, Multi-Protocol Smart Home Deck & Hardware RTSP/CCTV Floating Windows for PICO Space Pro.
+  description: >-
+    NetSight MR turns PICO Space Pro into an authentic Cyberpunk Kiroshi Optics and Watch Dogs ctOS
+    Mixed Reality control deck for your real physical devices. Automatically scan your LAN in seconds
+    via on-device NsdManager and the local Go netdeck-bridge companion, decode live RTSP/ONVIF cameras
+    and Mac displays on Qualcomm hardware via Media3 ExoPlayer in floating 3D MR windows, control real
+    Home Assistant, Matter, Mi Home, Smart TV, and SSH/ADB/WoL targets with a 1.5s Hold-to-Breach
+    pinch safety gate, and hand off LAN peers straight to GazeDrop XR.
   tags:
-    - "mixed-reality"
-    - "spatial-compose"
-    - "pico-os-6"
-    - "cyber-optics"
-    - "device-profiler"
+    - vibelab_server_vibe_app_tag_productivity
+    - vibelab_server_vibe_app_tag_utilities
+  category: application
+  icon: app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png
+  videos: []
+
+version:
+  name: V0.2.0
+  notes: >-
+    NetSight MR V0.2.0 live multi-protocol release for PICO OS 6 Spatial Compose 6.3.4:
+    - Zero fake demo fallbacks: truthful 4-Stage Guided Onboarding Wizard (LAN Radar, 1-Tap Bridge Auto-Pair, Protocol Hubs, Pin to Reality)
+    - EncryptedSharedPreferences session persistence and automatic exponential-backoff WebSocket reconnect
+    - Hardware-accelerated Qualcomm Media3 ExoPlayer (RTSP/HLS) + MJPEG fallback in floating 3D NetSightVideoStream windows
+    - Real PICO HMD, Eye, Hand, and 6DoF Controller tracking with 1.5s Hold-to-Breach confirmation ring, HyperSense haptics, and Y/B Back interception
+    - Complete Simplified Chinese (zh-CN) & English localization, Kiroshi Dark / ctOS Frost themes, and GazeDrop XR deep-link handoff
+
 build:
+  repo_url: https://github.com/Boulea7/netsight-mr
+  repo_visibility: public
+  tech_stack: android_spatial
+  ai_tool: Antigravity
+  ai_model: gemini-4-neon-xhigh
   working_dir: "."
   command: "./gradlew assembleRelease"
   apk_path: "app/build/outputs/apk/release/app-release.apk"
@@ -24,16 +43,22 @@ build:
   compile_sdk: 35
   target_sdk: 35
   page_size_kb: 16
+  features:
+    - hand_tracking
+    - eye_tracking
+    - mixed_reality
+    - controller_support
+  teammates: []
+
 spatial:
   sdk: "com.pico.spatial:bom:6.3.4"
   containers:
     - id: "NetSightOpticsDeck"
       form: "planar"
-    - id: "NetSightFloatingFeed"
-      form: "volumetric"
+    - id: "NetSightVideoStream"
+      form: "planar"
     - id: "NetSightMRStage"
       form: "stage"
       style: "mixed"
   icon_spec: "PXRC-Package-R1001"
   experimental_api: true
-  zero_backend_demo: true

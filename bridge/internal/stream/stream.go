@@ -4,12 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"image"
-	"image/color"
-	"image/jpeg"
 	"io"
-	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -19,47 +17,40 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Boulea7/netsight-mr/bridge/internal/actions"
+	"github.com/Boulea7/netsight-mr/bridge/internal/adapters"
 	"github.com/Boulea7/netsight-mr/bridge/internal/config"
-	"github.com/Boulea7/netsight-mr/bridge/internal/telemetry"
 )
 
 const (
 	// MultipartBoundary is the canonical MJPEG multipart boundary exposed in Content-Type.
 	MultipartBoundary = "netsightframe"
-	frameWidth        = 640
-	frameHeight       = 360
 )
 
-var (
-	colBgDark    = color.RGBA{9, 14, 22, 255}
-	colPanelBg   = color.RGBA{16, 26, 40, 220}
-	colGridLine  = color.RGBA{26, 48, 70, 140}
-	colCyan      = color.RGBA{56, 224, 255, 255}
-	colCyanSoft  = color.RGBA{56, 224, 255, 85}
-	colAmber     = color.RGBA{255, 184, 56, 255}
-	colAmberSoft = color.RGBA{255, 184, 56, 95}
-	colGreen     = color.RGBA{52, 232, 158, 255}
-	colRed       = color.RGBA{255, 82, 102, 255}
-	colWhite     = color.RGBA{236, 244, 252, 255}
-	colMuted     = color.RGBA{138, 162, 186, 255}
-)
+// ErrNoVideoSource indicates the target device has no real live video feed or capture source.
+var ErrNoVideoSource = errors.New("device has no live video source configured")
 
-// Options configures the MJPEG/snapshot frame provider.
+// SourceConfig describes a real video/snapshot relay source for one device.
+type SourceConfig struct {
+	StreamURL   string // rtsp://, rtsps://, http:// (MJPEG/FLV), or https://
+	SnapshotURL string // optional direct JPEG snapshot URL (e.g. ONVIF GetSnapshotUri / HA camera_proxy)
+	BearerToken string // optional Authorization: Bearer header for upstream HA proxy
+	Username    string // optional Basic Auth username for ONVIF snapshots
+	Password    string // optional Basic Auth password for ONVIF snapshots
+}
+
+// Options configures the real live video stream Manager (ZERO procedural fake JPEGs!).
 type Options struct {
-	Engine       *actions.Engine
-	Collector    *telemetry.Collector
-	DemoMode     bool
-	LiveScreen   bool
-	FLVURL       string
-	FLVDeviceID  string
-	RTSPURL      string
-	RTSPDeviceID string
-	RelaySources map[string]string // deviceID -> http/https/rtsp/rtsps URL
-	JPEGQuality  int
+	Engine        *actions.Engine
+	HomeAssistant *adapters.HomeAssistantAdapter
+	CaptureInput  string // macOS AVFoundation input, default "Capture screen 0:none"
+	FLVURL        string
+	FLVDeviceID   string
+	RTSPURL       string
+	RTSPDeviceID  string
+	RelaySources  map[string]SourceConfig
 }
 
 type relayCache struct {
@@ -68,102 +59,234 @@ type relayCache struct {
 	err   string
 }
 
-// Manager produces live procedural, macOS screencapture, or OBS FLV / RTSP relay JPEG frames.
-type Manager struct {
-	engine       *actions.Engine
-	collector    *telemetry.Collector
-	demoMode     bool
-	liveScreen   bool
-	relaySources map[string]string
-	quality      int
-	frameSeq     atomic.Uint64
-
-	relayMu    sync.RWMutex
-	relayState map[string]*relayCache
-
-	screenMu    sync.Mutex
-	screenFrame []byte
-	screenAt    time.Time
+type activeRelay struct {
+	cancel context.CancelFunc
+	src    SourceConfig
 }
 
-// NewManager creates a new stream Manager.
+// Manager serves real live Mac screen/camera capture, RTSP/ONVIF relays, Home Assistant camera
+// streams/snapshots, and WHEP WebRTC SDP exchange — NEVER procedural fake JPEGs.
+type Manager struct {
+	engine       *actions.Engine
+	ha           *adapters.HomeAssistantAdapter
+	captureInput string
+	httpClient   *http.Client
+
+	mu          sync.RWMutex
+	baseCtx     context.Context
+	sources     map[string]SourceConfig
+	relays      map[string]*activeRelay
+	frames      map[string]*relayCache
+
+	captureMu      sync.Mutex
+	captureCancel  context.CancelFunc
+	captureRunning bool
+	captureLastUse time.Time
+	captureFrame   []byte
+	captureAt      time.Time
+}
+
+// NewManager creates a real-only live video Manager.
 func NewManager(opts Options) *Manager {
-	q := opts.JPEGQuality
-	if q <= 0 || q > 100 {
-		q = 80
+	capInput := strings.TrimSpace(opts.CaptureInput)
+	if capInput == "" {
+		capInput = "Capture screen 0:none"
 	}
-	sources := make(map[string]string)
+	sources := make(map[string]SourceConfig)
 	for devID, src := range opts.RelaySources {
-		if err := config.ValidateStreamURL(src); err == nil {
-			sources[devID] = strings.TrimSpace(src)
+		if src.StreamURL != "" {
+			if err := config.ValidateStreamURL(src.StreamURL); err == nil {
+				sources[devID] = src
+			}
+		} else if src.SnapshotURL != "" {
+			if err := config.ValidateStreamURL(src.SnapshotURL); err == nil {
+				sources[devID] = src
+			}
 		}
 	}
 	if u := strings.TrimSpace(opts.FLVURL); u != "" {
 		if err := config.ValidateStreamURL(u); err == nil {
 			dev := opts.FLVDeviceID
 			if dev == "" {
-				dev = "workstation-mac"
+				dev = "local-host"
 			}
-			sources[dev] = u
+			sources[dev] = SourceConfig{StreamURL: u}
 		}
 	}
 	if u := strings.TrimSpace(opts.RTSPURL); u != "" {
 		if err := config.ValidateStreamURL(u); err == nil {
 			dev := opts.RTSPDeviceID
 			if dev == "" {
-				dev = "camera-uplink"
+				dev = "camera-rtsp"
 			}
-			sources[dev] = u
+			sources[dev] = SourceConfig{StreamURL: u}
 		}
 	}
 	return &Manager{
 		engine:       opts.Engine,
-		collector:    opts.Collector,
-		demoMode:     opts.DemoMode,
-		liveScreen:   opts.LiveScreen,
-		relaySources: sources,
-		relayState:   make(map[string]*relayCache),
-		quality:      q,
+		ha:           opts.HomeAssistant,
+		captureInput: capInput,
+		httpClient:   &http.Client{Timeout: 6 * time.Second},
+		baseCtx:      context.Background(),
+		sources:      sources,
+		relays:       make(map[string]*activeRelay),
+		frames:       make(map[string]*relayCache),
 	}
 }
 
-// StartRelay launches background relay loops for configured --flv-url, --rtsp-url, or YAML stream_source entries.
+// StartRelay binds the lifecycle context and starts background relays for pre-registered sources.
 func (m *Manager) StartRelay(ctx context.Context) {
-	for devID, srcURL := range m.relaySources {
-		go m.relayLoop(ctx, devID, srcURL)
+	m.mu.Lock()
+	m.baseCtx = ctx
+	ids := make([]string, 0, len(m.sources))
+	for devID := range m.sources {
+		ids = append(ids, devID)
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.ensureRelayStarted(id)
 	}
 }
 
-// FrameJPEG returns a single fresh JPEG frame for deviceID.
+// RegisterSource dynamically binds a real RTSP/ONVIF/HTTP/HA stream source to deviceID.
+func (m *Manager) RegisterSource(deviceID string, src SourceConfig) error {
+	if strings.TrimSpace(deviceID) == "" {
+		return errors.New("device_id is required")
+	}
+	if src.StreamURL != "" {
+		if err := config.ValidateStreamURL(src.StreamURL); err != nil {
+			return err
+		}
+	}
+	if src.SnapshotURL != "" {
+		if err := config.ValidateStreamURL(src.SnapshotURL); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	if prev, ok := m.relays[deviceID]; ok {
+		prev.cancel()
+		delete(m.relays, deviceID)
+	}
+	m.sources[deviceID] = src
+	m.mu.Unlock()
+	return nil
+}
+
+// UnregisterSource removes and stops any active relay for deviceID.
+func (m *Manager) UnregisterSource(deviceID string) {
+	m.mu.Lock()
+	if prev, ok := m.relays[deviceID]; ok {
+		prev.cancel()
+		delete(m.relays, deviceID)
+	}
+	delete(m.sources, deviceID)
+	delete(m.frames, deviceID)
+	m.mu.Unlock()
+}
+
+// HasRealSource reports whether deviceID has an actual live camera, relay, or host capture source.
+func (m *Manager) HasRealSource(deviceID string) bool {
+	m.mu.RLock()
+	_, hasSrc := m.sources[deviceID]
+	m.mu.RUnlock()
+	if hasSrc {
+		return true
+	}
+	if m.engine != nil {
+		if dev, ok := m.engine.Device(deviceID); ok {
+			if dev.ID == "local-host" && runtime.GOOS == "darwin" {
+				return true
+			}
+			if dev.Protocol == "home_assistant" && dev.Kind == "camera" && m.ha != nil {
+				return true
+			}
+			return dev.HasVideo && dev.RTSPURL != ""
+		}
+	}
+	return false
+}
+
+// FrameJPEG returns a REAL JPEG frame from a relay, snapshot URI, HA camera proxy,
+// or macOS AVFoundation/screencapture — NEVER a procedural fake image!
 func (m *Manager) FrameJPEG(ctx context.Context, deviceID string) ([]byte, error) {
 	dev, ok := m.engine.Device(deviceID)
 	if !ok {
 		return nil, fmt.Errorf("unknown device %q", deviceID)
 	}
 
-	// 1. Optional upstream OBS FLV / RTSP / MJPEG relay for targeted device
-	if _, hasRelay := m.relaySources[deviceID]; hasRelay {
-		if frame := m.latestRelayFrame(deviceID); len(frame) > 0 {
-			return frame, nil
+	// 1. Registered upstream RTSP / ONVIF / HTTP-FLV / MJPEG / Snapshot source
+	m.mu.RLock()
+	src, hasSrc := m.sources[deviceID]
+	m.mu.RUnlock()
+
+	if !hasSrc && dev.Protocol == "home_assistant" && dev.Kind == "camera" && m.ha != nil {
+		if entityID := m.engine.EntityIDForDevice(deviceID); entityID != "" {
+			if stURL, snURL, tok, ok := m.ha.CameraProxyInfo(entityID); ok {
+				src = SourceConfig{StreamURL: stURL, SnapshotURL: snURL, BearerToken: tok}
+				hasSrc = true
+				_ = m.RegisterSource(deviceID, src)
+			}
 		}
 	}
 
-	// 2. Optional macOS screencapture for live workstation feed
-	if !m.demoMode && m.liveScreen && runtime.GOOS == "darwin" && dev.Kind == "workstation" {
-		if frame, err := m.captureMacScreen(ctx); err == nil && len(frame) > 0 {
-			return frame, nil
+	if hasSrc {
+		if src.StreamURL != "" {
+			m.ensureRelayStarted(deviceID)
+			if frame := m.latestRelayFrame(deviceID); len(frame) > 0 {
+				return frame, nil
+			}
 		}
+		if src.SnapshotURL != "" {
+			if frame, err := m.fetchDirectSnapshot(ctx, src); err == nil && len(frame) > 0 {
+				m.setRelayFrame(deviceID, frame)
+				return frame, nil
+			}
+		}
+		// Give a newly-started ffmpeg/MJPEG relay a brief window to deliver its first keyframe
+		if src.StreamURL != "" {
+			deadline := time.Now().Add(2500 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				if frame := m.latestRelayFrame(deviceID); len(frame) > 0 {
+					return frame, nil
+				}
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+		}
+		return nil, fmt.Errorf("live video source for %q is currently unreachable", deviceID)
 	}
 
-	// 3. Crisp procedural animated Go JPEG HUD frame
-	return m.renderProceduralJPEG(dev)
+	// 2. Real macOS live display / camera capture for local-host
+	if (deviceID == "local-host" || dev.Protocol == "local_host") && runtime.GOOS == "darwin" {
+		m.ensureLocalCaptureStarted()
+		if frame := m.latestCaptureFrame(); len(frame) > 0 {
+			return frame, nil
+		}
+		// Fallback to real macOS screencapture JPEG if AVFoundation hasn't emitted first frame yet
+		if frame, err := m.captureMacScreencaptureOnce(ctx); err == nil && len(frame) > 0 {
+			return frame, nil
+		}
+		return nil, errors.New("macOS live screen capture unavailable (grant Screen Recording permission to terminal/netdeck-bridge)")
+	}
+
+	return nil, ErrNoVideoSource
 }
 
-// ServeSnapshot serves GET /api/v1/devices/:id/snapshot.jpg.
+// ServeSnapshot serves GET /api/v1/devices/:id/snapshot.jpg with real JPEG bytes or truthful JSON error.
 func (m *Manager) ServeSnapshot(w http.ResponseWriter, r *http.Request, deviceID string) {
 	jpg, err := m.FrameJPEG(r.Context(), deviceID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
+		status := http.StatusServiceUnavailable
+		errCode := "video_source_unavailable"
+		if errors.Is(err, ErrNoVideoSource) || strings.Contains(err.Error(), "unknown device") {
+			status = http.StatusNotFound
+			errCode = "no_video_source"
+		}
+		writeStreamErrorJSON(w, status, errCode, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
@@ -173,16 +296,36 @@ func (m *Manager) ServeSnapshot(w http.ResponseWriter, r *http.Request, deviceID
 	_, _ = w.Write(jpg)
 }
 
-// ServeMJPEG serves GET /stream/:deviceId.mjpeg with multipart/x-mixed-replace JPEG frames.
+// ServeMJPEG serves GET /stream/:deviceId.mjpeg using ONLY real frames (returns JSON error if unavailable).
 func (m *Manager) ServeMJPEG(w http.ResponseWriter, r *http.Request, deviceID string) {
 	if !m.engine.HasDevice(deviceID) {
-		http.Error(w, "device not found", http.StatusNotFound)
+		writeStreamErrorJSON(w, http.StatusNotFound, "device_not_found", "unknown device id: "+deviceID)
 		return
 	}
-	fps := 8
+
+	// Fetch first real frame BEFORE committing HTTP 200 multipart headers so failures return clean HTTP 404/503 JSON!
+	firstFrame, err := m.FrameJPEG(r.Context(), deviceID)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		errCode := "video_source_unavailable"
+		if errors.Is(err, ErrNoVideoSource) {
+			status = http.StatusNotFound
+			errCode = "no_video_source"
+		}
+		writeStreamErrorJSON(w, status, errCode, err.Error())
+		return
+	}
+
+	fps := 15
 	if rawFPS := r.URL.Query().Get("fps"); rawFPS != "" {
 		if parsed, err := strconv.Atoi(rawFPS); err == nil {
-			fps = minInt(maxInt(parsed, 1), 30)
+			if parsed < 1 {
+				parsed = 1
+			}
+			if parsed > 30 {
+				parsed = 30
+			}
+			fps = parsed
 		}
 	}
 	maxFrames := 0
@@ -199,28 +342,50 @@ func (m *Manager) ServeMJPEG(w http.ResponseWriter, r *http.Request, deviceID st
 	w.WriteHeader(http.StatusOK)
 
 	flusher, _ := w.(http.Flusher)
-	interval := time.Second / time.Duration(fps)
-	ticker := time.NewTicker(interval)
+	writeFrame := func(jpg []byte) bool {
+		header := fmt.Sprintf("--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", MultipartBoundary, len(jpg))
+		if _, err := io.WriteString(w, header); err != nil {
+			return false
+		}
+		if _, err := w.Write(jpg); err != nil {
+			return false
+		}
+		if _, err := io.WriteString(w, "\r\n"); err != nil {
+			return false
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return true
+	}
+
+	if !writeFrame(firstFrame) {
+		return
+	}
+	sent := 1
+	if maxFrames > 0 && sent >= maxFrames {
+		_, _ = io.WriteString(w, fmt.Sprintf("--%s--\r\n", MultipartBoundary))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return
+	}
+
+	ticker := time.NewTicker(time.Second / time.Duration(fps))
 	defer ticker.Stop()
 
-	sent := 0
 	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+		}
 		jpg, err := m.FrameJPEG(r.Context(), deviceID)
 		if err != nil {
 			return
 		}
-		header := fmt.Sprintf("--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", MultipartBoundary, len(jpg))
-		if _, err := io.WriteString(w, header); err != nil {
+		if !writeFrame(jpg) {
 			return
-		}
-		if _, err := w.Write(jpg); err != nil {
-			return
-		}
-		if _, err := io.WriteString(w, "\r\n"); err != nil {
-			return
-		}
-		if flusher != nil {
-			flusher.Flush()
 		}
 		sent++
 		if maxFrames > 0 && sent >= maxFrames {
@@ -230,308 +395,158 @@ func (m *Manager) ServeMJPEG(w http.ResponseWriter, r *http.Request, deviceID st
 			}
 			return
 		}
-		select {
-		case <-r.Context().Done():
+	}
+}
+
+// ServeWHEP handles POST /api/v1/devices/:id/whep (application/sdp WebRTC offer -> answer via HA camera/webrtc_offer).
+func (m *Manager) ServeWHEP(w http.ResponseWriter, r *http.Request, deviceID string) {
+	if r.Method != http.MethodPost {
+		writeStreamErrorJSON(w, http.StatusMethodNotAllowed, "method_not_allowed", "expected POST with SDP offer")
+		return
+	}
+	offerBytes, err := io.ReadAll(io.LimitReader(r.Body, 256<<10))
+	if err != nil || len(bytes.TrimSpace(offerBytes)) == 0 {
+		writeStreamErrorJSON(w, http.StatusBadRequest, "invalid_sdp", "non-empty WebRTC SDP offer required")
+		return
+	}
+
+	if m.ha != nil && m.engine != nil {
+		if entityID := m.engine.EntityIDForDevice(deviceID); strings.HasPrefix(entityID, "camera.") {
+			answer, werr := m.ha.CameraWebRTCOffer(r.Context(), entityID, string(offerBytes))
+			if werr != nil {
+				writeStreamErrorJSON(w, http.StatusBadGateway, "webrtc_offer_failed", werr.Error())
+				return
+			}
+			w.Header().Set("Content-Type", "application/sdp")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, answer)
 			return
-		case <-ticker.C:
 		}
 	}
+	writeStreamErrorJSON(w, http.StatusNotImplemented, "webrtc_unavailable", "device has no WebRTC/WHEP signaling backend; use rtsp_url or stream_url")
 }
 
-func (m *Manager) renderProceduralJPEG(dev actions.DeviceNode) ([]byte, error) {
-	seq := m.frameSeq.Add(1)
-	now := time.Now()
-	phase := float64(now.UnixMilli()%60000) / 1000.0
-	host := m.collector.SampleHost()
-	budget := m.engine.RAMBudget()
-
-	img := image.NewRGBA(image.Rect(0, 0, frameWidth, frameHeight))
-	fillRect(img, 0, 0, frameWidth, frameHeight, colBgDark)
-
-	// Subtle grid + tactical scanlines
-	for x := 0; x < frameWidth; x += 32 {
-		drawLine(img, x, 0, x, frameHeight-1, color.RGBA{18, 34, 52, 90})
+func (m *Manager) ensureRelayStarted(deviceID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, running := m.relays[deviceID]; running {
+		return
 	}
-	for y := 0; y < frameHeight; y += 32 {
-		drawLine(img, 0, y, frameWidth-1, y, color.RGBA{18, 34, 52, 90})
+	src, ok := m.sources[deviceID]
+	if !ok || src.StreamURL == "" {
+		return
 	}
-	for y := 0; y < frameHeight; y += 4 {
-		drawLine(img, 0, y, frameWidth-1, y, color.RGBA{0, 0, 0, 35})
-	}
-
-	accent := colCyan
-	if dev.Status == "isolated" || dev.Status == "locked" {
-		accent = colRed
-	} else if dev.Kind == "smart_node" {
-		accent = colAmber
-	}
-
-	// Tactical corner reticle brackets
-	drawCornerBrackets(img, 10, 10, frameWidth-20, frameHeight-20, 22, 2, accent)
-
-	// Top HUD header bar
-	fillRect(img, 18, 18, frameWidth-36, 36, colPanelBg)
-	strokeRect(img, 18, 18, frameWidth-36, 36, 1, color.RGBA{accent.R, accent.G, accent.B, 140})
-	drawText(img, 28, 29, fmt.Sprintf("NETSIGHT // %s", dev.Name), 2, colWhite)
-
-	statusCol := colGreen
-	statusTxt := strings.ToUpper(dev.Status)
-	if dev.Status == "isolated" || dev.Status == "locked" {
-		statusCol = colRed
-	}
-	drawCircle(img, frameWidth-128, 36, 5, statusCol)
-	drawText(img, frameWidth-116, 30, statusTxt, 2, statusCol)
-
-	// Device-specific live animated visual payload
-	switch dev.Kind {
-	case "workstation":
-		renderWorkstationPanel(img, dev, host, phase, seq)
-	case "media":
-		renderMediaConsolePanel(img, dev, host, phase)
-	case "smart_node":
-		renderSmartNodePanel(img, dev, phase)
-	case "camera":
-		renderCameraUplinkPanel(img, dev, phase, seq)
-	default:
-		renderWorkstationPanel(img, dev, host, phase, seq)
-	}
-
-	// Bottom telemetry strip
-	fillRect(img, 18, frameHeight-44, frameWidth-36, 26, colPanelBg)
-	footer := fmt.Sprintf("ID:%s  RAM:%d/%d  SIG:%d%%  %s",
-		dev.ID, budget.AvailableInt, budget.Max, dev.SignalStrength, now.UTC().Format("15:04:05"))
-	drawText(img, 28, frameHeight-35, footer, 1, colMuted)
-
-	// State overlays for interactive visual confirmation when actions trigger
-	if dimmed, _ := dev.State["dimmed"].(bool); dimmed {
-		fillRect(img, 0, 0, frameWidth, frameHeight, color.RGBA{4, 8, 14, 130})
-		fillRect(img, frameWidth/2-115, frameHeight/2-22, 230, 44, color.RGBA{12, 20, 32, 230})
-		strokeRect(img, frameWidth/2-115, frameHeight/2-22, 230, 44, 2, colAmber)
-		drawText(img, frameWidth/2-96, frameHeight/2-7, "MR DIM ACTIVE 25%", 2, colAmber)
-	}
-	if locked, _ := dev.State["locked"].(bool); locked {
-		fillRect(img, 0, 0, frameWidth, frameHeight, color.RGBA{30, 8, 14, 150})
-		fillRect(img, frameWidth/2-130, frameHeight/2-24, 260, 48, color.RGBA{24, 8, 12, 240})
-		strokeRect(img, frameWidth/2-130, frameHeight/2-24, 260, 48, 2, colRed)
-		drawText(img, frameWidth/2-110, frameHeight/2-7, "TERMINAL LOCKED", 2, colRed)
-	}
-	if isolated, _ := dev.State["isolated"].(bool); isolated {
-		fillRect(img, 0, 0, frameWidth, frameHeight, color.RGBA{36, 10, 14, 155})
-		fillRect(img, frameWidth/2-130, frameHeight/2-24, 260, 48, color.RGBA{26, 8, 14, 240})
-		strokeRect(img, frameWidth/2-130, frameHeight/2-24, 260, 48, 2, colRed)
-		drawText(img, frameWidth/2-104, frameHeight/2-7, "NODE ISOLATED", 2, colRed)
-	}
-
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: m.quality}); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	ctx, cancel := context.WithCancel(m.baseCtx)
+	m.relays[deviceID] = &activeRelay{cancel: cancel, src: src}
+	go m.relayLoop(ctx, deviceID, src)
 }
 
-func renderWorkstationPanel(img *image.RGBA, dev actions.DeviceNode, host telemetry.HostTelemetry, phase float64, seq uint64) {
-	// Left terminal pane
-	fillRect(img, 24, 66, 352, 236, colPanelBg)
-	strokeRect(img, 24, 66, 352, 236, 1, colCyanSoft)
-	drawText(img, 36, 76, "> TELEMETRY TERMINAL // LIVE", 1, colCyan)
+func (m *Manager) ensureLocalCaptureStarted() {
+	m.captureMu.Lock()
+	m.captureLastUse = time.Now()
+	if m.captureRunning {
+		m.captureMu.Unlock()
+		return
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		m.captureMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(m.baseCtx)
+	m.captureCancel = cancel
+	m.captureRunning = true
+	m.captureMu.Unlock()
 
-	lines := []string{
-		fmt.Sprintf("HOST APP : %s", host.ActiveApp),
-		fmt.Sprintf("CPU LOAD : %5.1f%%  [NOMINAL]", host.CPUPercent),
-		fmt.Sprintf("MEM USED : %4.1f / %.0f GB (%.1f%%)", host.RAMUsedGB, host.RAMTotalGB, host.RAMPercent),
-		fmt.Sprintf("GPU PIPE : %5.1f%%  THERM: %.1fC", host.GPUPercent, host.ThermalC),
-		fmt.Sprintf("DISPLAY  : BRIGHT %d%%  FRAME #%d", host.DisplayBrightness, seq),
-		"LINK     : MDNS _NETSIGHT._TCP OK",
-		"GUARD    : ALLOWLIST ENFORCED",
-	}
-	if last, ok := dev.State["last_action"].(string); ok && last != "" {
-		lines = append(lines, fmt.Sprintf("LAST ACT : %s", strings.ToUpper(last)))
-	}
-	for i, line := range lines {
-		c := colWhite
-		if i == 0 || i == len(lines)-1 {
-			c = colAmber
+	go m.runAVFoundationCapture(ctx)
+}
+
+func (m *Manager) runAVFoundationCapture(ctx context.Context) {
+	defer func() {
+		m.captureMu.Lock()
+		m.captureRunning = false
+		m.captureCancel = nil
+		m.captureMu.Unlock()
+	}()
+
+	cmdCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Auto-stop capture after 12s of zero client requests so idle bridge consumes 0% CPU
+	go func() {
+		t := time.NewTicker(3 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-cmdCtx.Done():
+				return
+			case <-t.C:
+				m.captureMu.Lock()
+				idle := time.Since(m.captureLastUse) > 12*time.Second
+				m.captureMu.Unlock()
+				if idle {
+					cancel()
+					return
+				}
+			}
 		}
-		drawText(img, 36, 98+i*18, line, 1, c)
+	}()
+
+	cmd := exec.CommandContext(cmdCtx, "ffmpeg",
+		"-hide_banner", "-loglevel", "error",
+		"-f", "avfoundation",
+		"-framerate", "15",
+		"-capture_cursor", "1",
+		"-i", m.captureInput,
+		"-vf", "scale=1280:-1",
+		"-f", "image2pipe",
+		"-vcodec", "mjpeg",
+		"-q:v", "6",
+		"-",
+	)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return
 	}
-
-	// Scrolling wave sparkline inside terminal bottom
-	baseY := 274
-	for x := 0; x < 326; x += 3 {
-		v := math.Sin(phase*2.2+float64(x)*0.045)*14 + math.Cos(phase*1.1+float64(x)*0.09)*6
-		py := baseY - int(v)
-		fillRect(img, 36+x, py, 2, 2, colCyan)
+	if err := cmd.Start(); err != nil {
+		return
 	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
 
-	// Right metrics meters
-	fillRect(img, 388, 66, 228, 236, colPanelBg)
-	strokeRect(img, 388, 66, 228, 236, 1, colAmberSoft)
-	drawText(img, 400, 76, "HOST RESOURCES", 1, colAmber)
-
-	drawMeter(img, 400, 102, 200, "CPU", host.CPUPercent, colCyan)
-	drawMeter(img, 400, 148, 200, "RAM", host.RAMPercent, colAmber)
-	drawMeter(img, 400, 194, 200, "GPU", host.GPUPercent, colGreen)
-	drawMeter(img, 400, 240, 200, "TEMP", host.ThermalC, colRed)
+	_ = readJPEGStream(stdout, func(frame []byte) {
+		cp := make([]byte, len(frame))
+		copy(cp, frame)
+		m.captureMu.Lock()
+		m.captureFrame = cp
+		m.captureAt = time.Now()
+		m.captureMu.Unlock()
+	})
 }
 
-func renderMediaConsolePanel(img *image.RGBA, dev actions.DeviceNode, host telemetry.HostTelemetry, phase float64) {
-	playing, _ := dev.State["media_playing"].(bool)
-	muted, _ := dev.State["muted"].(bool)
-	route, _ := dev.State["audio_route"].(string)
-	if route == "" {
-		route = "HEADSET SPATIAL"
+func (m *Manager) latestCaptureFrame() []byte {
+	m.captureMu.Lock()
+	defer m.captureMu.Unlock()
+	m.captureLastUse = time.Now()
+	if len(m.captureFrame) == 0 || time.Since(m.captureAt) > 5*time.Second {
+		return nil
 	}
-
-	fillRect(img, 24, 66, 592, 236, colPanelBg)
-	strokeRect(img, 24, 66, 592, 236, 1, colCyanSoft)
-
-	stateLabel := "PLAYING"
-	stateCol := colGreen
-	if muted {
-		stateLabel = "MUTED"
-		stateCol = colRed
-	} else if !playing {
-		stateLabel = "PAUSED"
-		stateCol = colAmber
-	}
-
-	drawText(img, 38, 80, fmt.Sprintf("DECK // %s", host.ActiveTrack), 2, colWhite)
-	drawText(img, 38, 106, fmt.Sprintf("BUS: %s   STATE: %s", route, stateLabel), 1, stateCol)
-
-	// 24-band spectrum analyzer
-	bars := 24
-	barW := 18
-	gap := 5
-	startX := 42
-	baseY := 272
-	for i := 0; i < bars; i++ {
-		amp := 0.12
-		if playing && !muted {
-			amp = 0.25 + 0.65*math.Abs(math.Sin(phase*3.4+float64(i)*0.42)*math.Cos(phase*1.7-float64(i)*0.23))
-		}
-		h := int(amp * 130)
-		if h < 6 {
-			h = 6
-		}
-		c := colCyan
-		if i%4 == 0 {
-			c = colAmber
-		}
-		if muted {
-			c = colMuted
-		}
-		fillRect(img, startX+i*(barW+gap), baseY-h, barW, h, c)
-		fillRect(img, startX+i*(barW+gap), baseY-h-4, barW, 2, colWhite)
-	}
+	cp := make([]byte, len(m.captureFrame))
+	copy(cp, m.captureFrame)
+	return cp
 }
 
-func renderSmartNodePanel(img *image.RGBA, dev actions.DeviceNode, phase float64) {
-	power, _ := dev.State["power"].(string)
-	brightness, _ := dev.State["brightness"].(int)
-	lux := 340
-	if l, ok := dev.Metrics["lux"].(int); ok {
-		lux = l
+func (m *Manager) captureMacScreencaptureOnce(ctx context.Context) ([]byte, error) {
+	m.captureMu.Lock()
+	if time.Since(m.captureAt) < 250*time.Millisecond && len(m.captureFrame) > 0 {
+		cp := make([]byte, len(m.captureFrame))
+		copy(cp, m.captureFrame)
+		m.captureMu.Unlock()
+		return cp, nil
 	}
+	m.captureMu.Unlock()
 
-	fillRect(img, 24, 66, 592, 236, colPanelBg)
-	strokeRect(img, 24, 66, 592, 236, 1, colAmberSoft)
-
-	// Left ambient radial glow
-	cx, cy := 170, 184
-	if power != "off" {
-		pulse := int(4 * math.Sin(phase*2.0))
-		alpha := uint8(minInt(220, maxInt(40, brightness*2)))
-		drawCircle(img, cx, cy, 78+pulse, color.RGBA{255, 184, 56, alpha / 4})
-		drawCircle(img, cx, cy, 52+pulse/2, color.RGBA{255, 198, 86, alpha / 2})
-		drawCircle(img, cx, cy, 26, color.RGBA{255, 224, 140, alpha})
-	} else {
-		drawCircle(img, cx, cy, 46, color.RGBA{40, 52, 68, 180})
-	}
-	drawText(img, 114, 276, fmt.Sprintf("AMBIENT %d LUX", lux), 1, colAmber)
-
-	// Right node telemetry
-	drawText(img, 310, 86, "ENVIRONMENT CONTROLLER", 2, colWhite)
-	drawText(img, 310, 122, fmt.Sprintf("POWER CIRCUIT : %s", strings.ToUpper(power)), 1, colGreen)
-	drawText(img, 310, 144, fmt.Sprintf("BRIGHTNESS    : %d%%", brightness), 1, colAmber)
-	drawText(img, 310, 166, "PROTOCOL      : MATTER / HOME ASSISTANT", 1, colCyan)
-	drawText(img, 310, 188, "ZONE TEMP     : 23.4 C  SNR 98%", 1, colMuted)
-	drawMeter(img, 310, 222, 260, "DIMMER", float64(brightness), colAmber)
-}
-
-func renderCameraUplinkPanel(img *image.RGBA, dev actions.DeviceNode, phase float64, seq uint64) {
-	fillRect(img, 24, 66, 592, 236, color.RGBA{8, 16, 20, 235})
-	strokeRect(img, 24, 66, 592, 236, 1, colCyanSoft)
-
-	// Perspective spatial floor grid
-	horizonY := 148
-	drawLine(img, 26, horizonY, 614, horizonY, colCyanSoft)
-	for i := -4; i <= 4; i++ {
-		drawLine(img, 320+i*24, horizonY, 320+i*92, 298, color.RGBA{40, 140, 170, 90})
-	}
-	for row := 1; row <= 4; row++ {
-		y := horizonY + row*row*9
-		if y < 298 {
-			drawLine(img, 26, y, 614, y, color.RGBA{40, 140, 170, 75})
-		}
-	}
-
-	// Animated moving tracking target box + reticle crosshair
-	tx := 250 + int(110*math.Sin(phase*0.85))
-	ty := 124 + int(28*math.Cos(phase*1.2))
-	drawCornerBrackets(img, tx, ty, 96, 84, 16, 2, colAmber)
-	drawLine(img, tx+48, ty-8, tx+48, ty+92, colAmberSoft)
-	drawLine(img, tx-8, ty+42, tx+104, ty+42, colAmberSoft)
-	drawText(img, tx, ty-14, "TGT-01 LOCKED", 1, colAmber)
-
-	// Live REC dot + sweep scanline
-	scanY := 68 + int(math.Mod(phase*95, 230))
-	drawLine(img, 26, scanY, 614, scanY, color.RGBA{56, 224, 255, 110})
-
-	if (seq/4)%2 == 0 {
-		drawCircle(img, 44, 84, 5, colRed)
-	}
-	marks, _ := dev.State["bookmarks"].(int)
-	drawText(img, 56, 78, fmt.Sprintf("REC // OPTIC-01  30FPS  MARKS:%d", marks), 1, colWhite)
-}
-
-func drawMeter(img *image.RGBA, x, y, w int, label string, pct float64, col color.RGBA) {
-	if pct < 0 {
-		pct = 0
-	}
-	if pct > 100 {
-		pct = 100
-	}
-	drawText(img, x, y, fmt.Sprintf("%s %5.1f%%", label, pct), 1, colWhite)
-	barY := y + 14
-	fillRect(img, x, barY, w, 12, color.RGBA{26, 40, 56, 255})
-	fillW := int(float64(w) * pct / 100.0)
-	if fillW > 0 {
-		fillRect(img, x, barY, fillW, 12, col)
-	}
-	strokeRect(img, x, barY, w, 12, 1, color.RGBA{col.R, col.G, col.B, 140})
-}
-
-func drawCornerBrackets(img *image.RGBA, x, y, w, h, arm, thick int, col color.RGBA) {
-	// Top-left
-	fillRect(img, x, y, arm, thick, col)
-	fillRect(img, x, y, thick, arm, col)
-	// Top-right
-	fillRect(img, x+w-arm, y, arm, thick, col)
-	fillRect(img, x+w-thick, y, thick, arm, col)
-	// Bottom-left
-	fillRect(img, x, y+h-thick, arm, thick, col)
-	fillRect(img, x, y+h-arm, thick, arm, col)
-	// Bottom-right
-	fillRect(img, x+w-arm, y+h-thick, arm, thick, col)
-	fillRect(img, x+w-thick, y+h-arm, thick, arm, col)
-}
-
-func (m *Manager) captureMacScreen(ctx context.Context) ([]byte, error) {
-	m.screenMu.Lock()
-	defer m.screenMu.Unlock()
-	if time.Since(m.screenAt) < 250*time.Millisecond && len(m.screenFrame) > 0 {
-		return m.screenFrame, nil
-	}
 	tmpFile, err := os.CreateTemp("", "netsight-screen-*.jpg")
 	if err != nil {
 		return nil, err
@@ -540,24 +555,51 @@ func (m *Manager) captureMacScreen(ctx context.Context) ([]byte, error) {
 	_ = tmpFile.Close()
 	defer func() { _ = os.Remove(tmpPath) }()
 
-	cmdCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	cmdCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 	if err := exec.CommandContext(cmdCtx, "screencapture", "-x", "-t", "jpg", tmpPath).Run(); err != nil {
 		return nil, err
 	}
 	data, err := os.ReadFile(tmpPath)
+	if err != nil || len(data) < 4 {
+		return nil, fmt.Errorf("empty screencapture output")
+	}
+	m.captureMu.Lock()
+	m.captureFrame = data
+	m.captureAt = time.Now()
+	m.captureMu.Unlock()
+	return data, nil
+}
+
+func (m *Manager) fetchDirectSnapshot(ctx context.Context, src SourceConfig) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.SnapshotURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	m.screenFrame = data
-	m.screenAt = time.Now()
+	if src.BearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+src.BearerToken)
+	} else if src.Username != "" {
+		req.SetBasicAuth(src.Username, src.Password)
+	}
+	resp, err := m.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("snapshot HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil || len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+		return nil, errors.New("upstream snapshot did not return valid JPEG bytes")
+	}
 	return data, nil
 }
 
 func (m *Manager) latestRelayFrame(deviceID string) []byte {
-	m.relayMu.RLock()
-	defer m.relayMu.RUnlock()
-	rc, ok := m.relayState[deviceID]
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rc, ok := m.frames[deviceID]
 	if !ok || len(rc.frame) == 0 || time.Since(rc.at) > 10*time.Second {
 		return nil
 	}
@@ -569,33 +611,33 @@ func (m *Manager) latestRelayFrame(deviceID string) []byte {
 func (m *Manager) setRelayFrame(deviceID string, jpg []byte) {
 	cp := make([]byte, len(jpg))
 	copy(cp, jpg)
-	m.relayMu.Lock()
-	rc, ok := m.relayState[deviceID]
+	m.mu.Lock()
+	rc, ok := m.frames[deviceID]
 	if !ok {
 		rc = &relayCache{}
-		m.relayState[deviceID] = rc
+		m.frames[deviceID] = rc
 	}
 	rc.frame = cp
 	rc.at = time.Now()
 	rc.err = ""
-	m.relayMu.Unlock()
+	m.mu.Unlock()
 }
 
-func (m *Manager) relayLoop(ctx context.Context, deviceID, srcURL string) {
+func (m *Manager) relayLoop(ctx context.Context, deviceID string, src SourceConfig) {
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		err := m.consumeUpstream(ctx, deviceID, srcURL)
+		err := m.consumeUpstream(ctx, deviceID, src)
 		if err != nil {
-			m.relayMu.Lock()
-			rc, ok := m.relayState[deviceID]
+			m.mu.Lock()
+			rc, ok := m.frames[deviceID]
 			if !ok {
 				rc = &relayCache{}
-				m.relayState[deviceID] = rc
+				m.frames[deviceID] = rc
 			}
 			rc.err = err.Error()
-			m.relayMu.Unlock()
+			m.mu.Unlock()
 		}
 		select {
 		case <-ctx.Done():
@@ -605,27 +647,31 @@ func (m *Manager) relayLoop(ctx context.Context, deviceID, srcURL string) {
 	}
 }
 
-func (m *Manager) consumeUpstream(ctx context.Context, deviceID, srcURL string) error {
-	if err := config.ValidateStreamURL(srcURL); err != nil {
+func (m *Manager) consumeUpstream(ctx context.Context, deviceID string, src SourceConfig) error {
+	if err := config.ValidateStreamURL(src.StreamURL); err != nil {
 		return err
 	}
-	lower := strings.ToLower(srcURL)
+	lower := strings.ToLower(src.StreamURL)
 	isRTSP := strings.HasPrefix(lower, "rtsp://") || strings.HasPrefix(lower, "rtsps://")
 
 	if !isRTSP {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srcURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.StreamURL, nil)
 		if err != nil {
 			return err
 		}
-		client := &http.Client{}
-		resp, err := client.Do(req)
+		if src.BearerToken != "" {
+			req.Header.Set("Authorization", "Bearer "+src.BearerToken)
+		} else if src.Username != "" {
+			req.SetBasicAuth(src.Username, src.Password)
+		}
+		resp, err := (&http.Client{}).Do(req)
 		if err != nil {
 			return err
 		}
 		ct := resp.Header.Get("Content-Type")
 		mediaType, params, _ := mime.ParseMediaType(ct)
 
-		// Direct upstream MJPEG multipart passthrough (zero external tools needed)
+		// Direct upstream MJPEG multipart passthrough (zero transcoding overhead!)
 		if strings.HasPrefix(mediaType, "multipart/") && params["boundary"] != "" {
 			defer resp.Body.Close()
 			mr := multipart.NewReader(resp.Body, params["boundary"])
@@ -647,21 +693,21 @@ func (m *Manager) consumeUpstream(ctx context.Context, deviceID, srcURL string) 
 		_ = resp.Body.Close()
 	}
 
-	// OBS HTTP-FLV or IP Camera RTSP relay via ffmpeg when installed on PATH
+	// Low-latency RTSP/ONVIF or OBS HTTP-FLV relay via ffmpeg
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		return fmt.Errorf("ffmpeg not found for FLV/RTSP relay")
+		return fmt.Errorf("ffmpeg not found on PATH for RTSP/FLV relay")
 	}
-	ffArgs := []string{"-hide_banner", "-loglevel", "error"}
+	ffArgs := []string{"-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay"}
 	if isRTSP {
 		ffArgs = append(ffArgs, "-rtsp_transport", "tcp")
 	}
 	ffArgs = append(ffArgs,
-		"-i", srcURL,
-		"-vf", "scale=640:-1",
-		"-r", "12",
+		"-i", src.StreamURL,
+		"-vf", "scale=960:-1",
+		"-r", "15",
 		"-f", "image2pipe",
 		"-vcodec", "mjpeg",
-		"-q:v", "6",
+		"-q:v", "5",
 		"-",
 	)
 	cmd := exec.CommandContext(ctx, "ffmpeg", ffArgs...)
@@ -714,4 +760,15 @@ func readJPEGStream(r io.Reader, onFrame func([]byte)) error {
 		}
 		prev = b
 	}
+}
+
+func writeStreamErrorJSON(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      false,
+		"error":   code,
+		"message": msg,
+	})
 }

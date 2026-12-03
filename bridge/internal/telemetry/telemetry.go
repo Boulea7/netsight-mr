@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -14,25 +16,36 @@ import (
 	"time"
 
 	"github.com/Boulea7/netsight-mr/bridge/internal/actions"
+	"github.com/Boulea7/netsight-mr/bridge/internal/adapters"
 )
 
-// HostTelemetry summarizes live or simulated host compute and media metrics.
+// HostTelemetry exposes 100% real OS-sampled compute, GPU, thermal, audio, and display telemetry.
+// Unavailable sensors serialize truthfully as null (NEVER fabricated via cpu*0.55 or hardcoded strings).
 type HostTelemetry struct {
-	CPUPercent        float64 `json:"cpu_percent"`
-	RAMPercent        float64 `json:"ram_percent"`
-	RAMUsedGB         float64 `json:"ram_used_gb"`
-	RAMTotalGB        float64 `json:"ram_total_gb"`
-	GPUPercent        float64 `json:"gpu_percent"`
-	ThermalC          float64 `json:"thermal_c"`
-	ThermalState      string  `json:"thermal_state"`
-	ActiveApp         string  `json:"active_app"`
-	ActiveTrack       string  `json:"active_track"`
-	MediaPlaying      bool    `json:"media_playing"`
-	DisplayBrightness int     `json:"display_brightness"`
-	UptimeSec         int64   `json:"uptime_sec"`
+	Hostname          string                    `json:"hostname"`
+	Model             string                    `json:"model,omitempty"`
+	OS                string                    `json:"os"`
+	CPUPercent        float64                   `json:"cpu_percent"`
+	LoadAvg1m         float64                   `json:"load_avg_1m"`
+	RAMPercent        float64                   `json:"ram_percent"`
+	RAMUsedGB         float64                   `json:"ram_used_gb"`
+	RAMTotalGB        float64                   `json:"ram_total_gb"`
+	GPUPercent        *float64                  `json:"gpu_percent"`
+	GPUAvailable      bool                      `json:"gpu_available"`
+	ThermalC          *float64                  `json:"thermal_c"`
+	ThermalAvailable  bool                      `json:"thermal_available"`
+	ThermalState      string                    `json:"thermal_state"`
+	ActiveApp         string                    `json:"active_app"`
+	ActiveTrack       string                    `json:"active_track"`
+	MediaPlaying      bool                      `json:"media_playing"`
+	VolumePercent     *int                      `json:"volume_percent,omitempty"`
+	Muted             bool                      `json:"muted"`
+	DisplayBrightness *int                      `json:"display_brightness"`
+	Displays          []adapters.DisplaySummary `json:"displays,omitempty"`
+	UptimeSec         int64                     `json:"uptime_sec"`
 }
 
-// Payload is the canonical telemetry payload delivered over WS /ws/telemetry.
+// Payload is the canonical live telemetry payload delivered over WS /ws/telemetry.
 type Payload struct {
 	Mode         string                `json:"mode"`
 	Host         HostTelemetry         `json:"host"`
@@ -49,98 +62,103 @@ type Envelope struct {
 	Payload   any    `json:"payload"`
 }
 
-// Collector samples host telemetry (live OS metrics or organic SimGrid waveforms in --demo mode).
+// Collector samples real host telemetry from OS APIs with short TTL caching.
 type Collector struct {
 	engine    *actions.Engine
-	demoMode  bool
 	startedAt time.Time
 	now       func() time.Time
+	hostname  string
+	hwModel   string
 
-	mu          sync.Mutex
-	lastSample  time.Time
-	cachedHost  HostTelemetry
-	liveAppName string
+	mu            sync.Mutex
+	lastSample    time.Time
+	cachedHost    HostTelemetry
+	lastDisplayAt time.Time
+	cachedDisplay []adapters.DisplaySummary
 }
 
-// NewCollector builds a telemetry collector wired to the Signal Action engine.
-func NewCollector(engine *actions.Engine, demoMode bool, nowFn func() time.Time) *Collector {
+// NewCollector builds a live-only host telemetry collector wired to the Signal Action engine.
+func NewCollector(engine *actions.Engine, nowFn func() time.Time) *Collector {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	host, _ := os.Hostname()
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".local")
+	if host == "" {
+		host = "local-host"
+	}
 	return &Collector{
 		engine:    engine,
-		demoMode:  demoMode,
 		startedAt: nowFn(),
 		now:       nowFn,
+		hostname:  host,
+		hwModel:   readHardwareModel(),
 	}
 }
 
-// SampleHost returns current host metrics (synthetic in demo mode, OS-backed in live mode).
+// SampleHost returns real OS-sampled host metrics (zero synthetic/demo waveforms).
 func (c *Collector) SampleHost() HostTelemetry {
 	now := c.now()
-	uptime := int64(math.Max(1, now.Sub(c.startedAt).Seconds()))
-	brightness, mediaPlaying, muted, locked := c.engine.HostStateOverlay()
-
-	if c.demoMode {
-		t := now.Sub(c.startedAt).Seconds()
-		cpu := round1(26.0 + 11.5*math.Sin(t*0.45) + 4.2*math.Cos(t*1.15))
-		ramTotal := 32.0
-		ramPct := round1(56.0 + 4.8*math.Sin(t*0.21))
-		ramUsed := round1(ramTotal * ramPct / 100.0)
-		gpu := round1(19.0 + 9.0*math.Sin(t*0.62+1.2))
-		temp := round1(49.5 + 3.8*math.Sin(t*0.18) + (cpu-25.0)*0.12)
-
-		app := "NetSight Spatial Deck"
-		if locked {
-			app = "Terminal Lock Screen"
-		}
-		track := "Neon Grid // Signal 04"
-		if muted {
-			track = "Muted // Output Suppressed"
-		} else if !mediaPlaying {
-			track = "Paused // Neon Grid"
-		}
-
-		return HostTelemetry{
-			CPUPercent:        clamp(cpu, 4, 98),
-			RAMPercent:        clamp(ramPct, 12, 95),
-			RAMUsedGB:         ramUsed,
-			RAMTotalGB:        ramTotal,
-			GPUPercent:        clamp(gpu, 3, 96),
-			ThermalC:          clamp(temp, 34, 92),
-			ThermalState:      thermalState(temp),
-			ActiveApp:         app,
-			ActiveTrack:       track,
-			MediaPlaying:      mediaPlaying && !muted,
-			DisplayBrightness: brightness,
-			UptimeSec:         uptime,
-		}
-	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.lastSample.IsZero() && now.Sub(c.lastSample) < 1500*time.Millisecond {
 		h := c.cachedHost
-		h.UptimeSec = uptime
-		h.DisplayBrightness = brightness
-		h.MediaPlaying = mediaPlaying && !muted
+		c.mu.Unlock()
 		return h
 	}
+	needDisplays := c.lastDisplayAt.IsZero() || now.Sub(c.lastDisplayAt) > 30*time.Second
+	cachedDisp := c.cachedDisplay
+	c.mu.Unlock()
 
-	h := sampleLiveHost(uptime, brightness, mediaPlaying && !muted)
+	displays := cachedDisp
+	if needDisplays {
+		if d := sampleDisplays(); len(d) > 0 {
+			displays = d
+		}
+	}
+
+	h := sampleRealHost(c.hostname, c.hwModel, c.startedAt, now, displays)
+
+	c.mu.Lock()
 	c.cachedHost = h
 	c.lastSample = now
+	if needDisplays {
+		c.cachedDisplay = displays
+		c.lastDisplayAt = now
+	}
+	c.mu.Unlock()
+
+	if c.engine != nil {
+		metrics := map[string]any{
+			"cpu_percent": h.CPUPercent,
+			"ram_percent": h.RAMPercent,
+			"ram_used_gb": h.RAMUsedGB,
+		}
+		if h.GPUPercent != nil {
+			metrics["gpu_percent"] = *h.GPUPercent
+		}
+		if h.ThermalC != nil {
+			metrics["thermal_c"] = *h.ThermalC
+		}
+		state := map[string]any{
+			"active_app":    h.ActiveApp,
+			"active_track":  h.ActiveTrack,
+			"media_playing": h.MediaPlaying,
+			"muted":         h.Muted,
+			"thermal_state": h.ThermalState,
+		}
+		if h.VolumePercent != nil {
+			state["volume_percent"] = *h.VolumePercent
+		}
+		c.engine.UpdateDeviceState("local-host", "online", state, metrics)
+	}
 	return h
 }
 
-// Snapshot builds a full telemetry Payload ready for REST or WebSocket delivery.
+// Snapshot builds a full live telemetry Payload ready for REST or WebSocket delivery.
 func (c *Collector) Snapshot() Payload {
-	mode := "live"
-	if c.demoMode {
-		mode = "demo"
-	}
 	return Payload{
-		Mode:         mode,
+		Mode:         "live",
 		Host:         c.SampleHost(),
 		RAMBudget:    c.engine.RAMBudget(),
 		Devices:      c.engine.Devices(),
@@ -148,32 +166,80 @@ func (c *Collector) Snapshot() Payload {
 	}
 }
 
-func sampleLiveHost(uptime int64, brightness int, mediaPlaying bool) HostTelemetry {
-	var memStats runtime.MemStats
-	runtime.ReadMemStats(&memStats)
-
-	cpuPct := sampleLoadCPUPercent()
-	ramTotalGB, ramUsedGB, ramPct := sampleSystemMemory()
-	tempC := sampleThermalC(cpuPct)
-	activeApp := sampleActiveApp()
+func sampleRealHost(hostname, model string, startedAt, now time.Time, displays []adapters.DisplaySummary) HostTelemetry {
+	var (
+		cpuPct, load1m               float64
+		ramTotalGB, ramUsedGB, ramPct float64
+		gpuPct                       *float64
+		gpuAvail                     bool
+		tempC                        *float64
+		tempAvail                    bool
+		thermState                   string
+		activeApp                    string
+		activeTrack                  string
+		playing                      bool
+		volPct                       *int
+		muted                        bool
+		brightness                   *int
+		uptime                       int64
+		wg                           sync.WaitGroup
+	)
+	wg.Add(7)
+	go func() { defer wg.Done(); cpuPct, load1m = sampleRealCPU() }()
+	go func() { defer wg.Done(); ramTotalGB, ramUsedGB, ramPct = sampleRealMemory() }()
+	go func() { defer wg.Done(); gpuPct, gpuAvail = sampleRealGPU() }()
+	go func() { defer wg.Done(); tempC, tempAvail, thermState = sampleRealThermal() }()
+	go func() { defer wg.Done(); activeApp = sampleRealActiveApp() }()
+	go func() { defer wg.Done(); activeTrack, playing, volPct, muted = sampleRealAudio() }()
+	go func() {
+		defer wg.Done()
+		brightness = sampleRealBrightness()
+		uptime = sampleRealUptime(startedAt, now)
+	}()
+	wg.Wait()
 
 	return HostTelemetry{
+		Hostname:          hostname,
+		Model:             model,
+		OS:                fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
 		CPUPercent:        round1(cpuPct),
+		LoadAvg1m:         round1(load1m),
 		RAMPercent:        round1(ramPct),
 		RAMUsedGB:         round1(ramUsedGB),
 		RAMTotalGB:        round1(ramTotalGB),
-		GPUPercent:        round1(clamp(cpuPct*0.55, 2, 95)),
-		ThermalC:          round1(tempC),
-		ThermalState:      thermalState(tempC),
+		GPUPercent:        gpuPct,
+		GPUAvailable:      gpuAvail,
+		ThermalC:          tempC,
+		ThermalAvailable:  tempAvail,
+		ThermalState:      thermState,
 		ActiveApp:         activeApp,
-		ActiveTrack:       "Host Audio Bus",
-		MediaPlaying:      mediaPlaying,
+		ActiveTrack:       activeTrack,
+		MediaPlaying:      playing,
+		VolumePercent:     volPct,
+		Muted:             muted,
 		DisplayBrightness: brightness,
+		Displays:          displays,
 		UptimeSec:         uptime,
 	}
 }
 
-func sampleLoadCPUPercent() float64 {
+func readHardwareModel() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	if runtime.GOOS == "darwin" {
+		if out, err := exec.CommandContext(ctx, "sysctl", "-n", "hw.model").Output(); err == nil {
+			return strings.TrimSpace(string(out))
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if raw, err := os.ReadFile("/sys/devices/virtual/dmi/id/product_name"); err == nil {
+			return strings.TrimSpace(string(raw))
+		}
+	}
+	return ""
+}
+
+func sampleRealCPU() (cpuPct, load1m float64) {
 	cpus := float64(runtime.NumCPU())
 	if cpus <= 0 {
 		cpus = 1
@@ -182,74 +248,300 @@ func sampleLoadCPUPercent() float64 {
 		if raw, err := os.ReadFile("/proc/loadavg"); err == nil {
 			fields := strings.Fields(string(raw))
 			if len(fields) > 0 {
-				if load1, err := strconv.ParseFloat(fields[0], 64); err == nil {
-					return clamp((load1/cpus)*100.0, 2, 99)
+				if l, err := strconv.ParseFloat(fields[0], 64); err == nil {
+					load1m = l
+					cpuPct = clamp((l/cpus)*100.0, 0, 100)
 				}
 			}
 		}
+		return cpuPct, load1m
 	}
 	if runtime.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "sysctl", "-n", "vm.loadavg").Output()
-		if err == nil {
+		if out, err := exec.CommandContext(ctx, "sysctl", "-n", "vm.loadavg").Output(); err == nil {
 			s := strings.Trim(strings.TrimSpace(string(out)), "{}")
-			fields := strings.Fields(s)
-			if len(fields) > 0 {
-				if load1, err := strconv.ParseFloat(fields[0], 64); err == nil {
-					return clamp((load1/cpus)*100.0, 2, 99)
+			if fields := strings.Fields(s); len(fields) > 0 {
+				if l, err := strconv.ParseFloat(fields[0], 64); err == nil {
+					load1m = l
 				}
 			}
 		}
+		// Measure real aggregate instantaneous process CPU usage divided by logical cores
+		if out, err := exec.CommandContext(ctx, "ps", "-A", "-o", "%cpu").Output(); err == nil {
+			var sum float64
+			for i, line := range strings.Split(string(out), "\n") {
+				if i == 0 {
+					continue
+				}
+				if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
+					sum += v
+				}
+			}
+			cpuPct = clamp(sum/cpus, 0, 100)
+			return cpuPct, load1m
+		}
+		if load1m > 0 {
+			cpuPct = clamp((load1m/cpus)*100.0, 0, 100)
+		}
 	}
-	return 18.0
+	return cpuPct, load1m
 }
 
-func sampleSystemMemory() (totalGB, usedGB, pct float64) {
+func sampleRealMemory() (totalGB, usedGB, pct float64) {
 	if runtime.GOOS == "linux" {
 		if raw, err := os.ReadFile("/proc/meminfo"); err == nil {
 			var totalKB, availKB float64
 			for _, line := range strings.Split(string(raw), "\n") {
 				if strings.HasPrefix(line, "MemTotal:") {
-					fields := strings.Fields(line)
-					if len(fields) >= 2 {
-						totalKB, _ = strconv.ParseFloat(fields[1], 64)
+					if f := strings.Fields(line); len(f) >= 2 {
+						totalKB, _ = strconv.ParseFloat(f[1], 64)
 					}
 				} else if strings.HasPrefix(line, "MemAvailable:") {
-					fields := strings.Fields(line)
-					if len(fields) >= 2 {
-						availKB, _ = strconv.ParseFloat(fields[1], 64)
+					if f := strings.Fields(line); len(f) >= 2 {
+						availKB, _ = strconv.ParseFloat(f[1], 64)
 					}
 				}
 			}
 			if totalKB > 0 {
 				totalGB = totalKB / (1024 * 1024)
 				usedGB = (totalKB - availKB) / (1024 * 1024)
-				pct = clamp((usedGB/totalGB)*100.0, 1, 99)
+				pct = clamp((usedGB/totalGB)*100.0, 0, 100)
 				return totalGB, usedGB, pct
 			}
 		}
 	}
 	if runtime.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 		defer cancel()
 		if out, err := exec.CommandContext(ctx, "sysctl", "-n", "hw.memsize").Output(); err == nil {
 			if bytesVal, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64); err == nil && bytesVal > 0 {
 				totalGB = bytesVal / (1024 * 1024 * 1024)
-				// Estimate used memory from vm_stat when available
 				if vmOut, err := exec.CommandContext(ctx, "vm_stat").Output(); err == nil {
 					used := parseDarwinVMStatUsedBytes(string(vmOut))
 					if used > 0 {
 						usedGB = used / (1024 * 1024 * 1024)
-						pct = clamp((usedGB/totalGB)*100.0, 5, 98)
+						pct = clamp((usedGB/totalGB)*100.0, 0, 100)
 						return totalGB, usedGB, pct
 					}
 				}
-				return totalGB, totalGB * 0.52, 52.0
+				return totalGB, 0, 0
 			}
 		}
 	}
-	return 16.0, 7.2, 45.0
+	return 0, 0, 0
+}
+
+var reIOAccelUtil = regexp.MustCompile(`"Device Utilization %"=(\d+)`)
+
+// sampleRealGPU reads real Apple Silicon GPU utilization from IOAccelerator or Linux DRM sysfs.
+// Returns (nil, false) when no real GPU counter is readable — NEVER fabricates cpu*0.55!
+func sampleRealGPU() (*float64, bool) {
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator").Output()
+		if err == nil {
+			if m := reIOAccelUtil.FindStringSubmatch(string(out)); len(m) == 2 {
+				if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+					r := round1(clamp(v, 0, 100))
+					return &r, true
+				}
+			}
+		}
+		return nil, false
+	}
+	if runtime.GOOS == "linux" {
+		matches, _ := filepath.Glob("/sys/class/drm/card*/device/gpu_busy_percent")
+		for _, p := range matches {
+			if raw, err := os.ReadFile(p); err == nil {
+				if v, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64); err == nil {
+					r := round1(clamp(v, 0, 100))
+					return &r, true
+				}
+			}
+		}
+	}
+	return nil, false
+}
+
+// sampleRealThermal reads real kernel thermal zones (Linux) or pmset thermal pressure (macOS).
+// Returns tempC=nil when no numeric temperature sensor is readable — NEVER fabricates 44+cpu*0.28!
+func sampleRealThermal() (tempC *float64, available bool, state string) {
+	state = "nominal"
+	if runtime.GOOS == "linux" {
+		if raw, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp"); err == nil {
+			if milli, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64); err == nil && milli > 0 {
+				v := milli
+				if v > 1000 {
+					v /= 1000.0
+				}
+				r := round1(v)
+				return &r, true, thermalStateFromC(r)
+			}
+		}
+		return nil, false, state
+	}
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "pmset", "-g", "therm").Output(); err == nil {
+			txt := strings.ToLower(string(out))
+			switch {
+			case strings.Contains(txt, "cpu_speed_limit") && !strings.Contains(txt, "cpu_speed_limit = 100"):
+				state = "throttled"
+			case strings.Contains(txt, "thermal warning level") && !strings.Contains(txt, "no thermal warning"):
+				state = "warm"
+			default:
+				state = "nominal"
+			}
+		}
+		// On MacBooks, AppleSmartBattery exposes real temperature in centi-Kelvin/deci-Celsius;
+		// desktop Macs without batteries report no numeric SMC temp without root -> return nil truthfully.
+		return nil, false, state
+	}
+	return nil, false, state
+}
+
+// sampleRealActiveApp reads the real frontmost desktop application on macOS via lsappinfo
+// (zero accessibility prompt!). Returns "" if unavailable — NEVER hardcodes a fake app name.
+func sampleRealActiveApp() string {
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+		defer cancel()
+		frontOut, err := exec.CommandContext(ctx, "lsappinfo", "front").Output()
+		if err == nil {
+			asn := strings.TrimSpace(string(frontOut))
+			if asn != "" {
+				if infoOut, ierr := exec.CommandContext(ctx, "lsappinfo", "info", "-only", "name", asn).Output(); ierr == nil {
+					if name := ParseLSAppInfoName(string(infoOut)); name != "" {
+						return name
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// ParseLSAppInfoName parses the quoted application name from `lsappinfo info -only name`.
+func ParseLSAppInfoName(raw string) string {
+	firstLine := strings.SplitN(strings.TrimSpace(raw), "\n", 2)[0]
+	if idx := strings.IndexByte(firstLine, '"'); idx >= 0 {
+		rest := firstLine[idx+1:]
+		if end := strings.IndexByte(rest, '"'); end > 0 {
+			return strings.TrimSpace(rest[:end])
+		}
+	}
+	return ""
+}
+
+// sampleRealAudio reads live macOS CoreAudio volume/mute + active Music/Spotify track (if running).
+func sampleRealAudio() (track string, playing bool, volPct *int, muted bool) {
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "osascript", "-e", "get volume settings").Output(); err == nil {
+			vol, isMuted := ParseDarwinVolumeSettings(string(out))
+			if vol >= 0 {
+				v := vol
+				volPct = &v
+			}
+			muted = isMuted
+		}
+		// Only inspect Music/Spotify if already running (never launches apps!)
+		script := `
+if application "Spotify" is running then
+  tell application "Spotify"
+    if player state is playing then return "PLAYING|" & (name of current track as string) & " — " & (artist of current track as string)
+  end tell
+end if
+if application "Music" is running then
+  tell application "Music"
+    if player state is playing then return "PLAYING|" & (name of current track as string) & " — " & (artist of current track as string)
+  end tell
+end if
+return ""`
+		if out, err := exec.CommandContext(ctx, "osascript", "-e", script).Output(); err == nil {
+			line := strings.TrimSpace(string(out))
+			if strings.HasPrefix(line, "PLAYING|") {
+				playing = true
+				track = strings.TrimPrefix(line, "PLAYING|")
+			}
+		}
+	}
+	return track, playing, volPct, muted
+}
+
+// ParseDarwinVolumeSettings parses `output volume:65, input volume:100, alert volume:100, output muted:false`.
+func ParseDarwinVolumeSettings(raw string) (vol int, muted bool) {
+	vol = -1
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if strings.HasPrefix(part, "output volume:") {
+			if n, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(part, "output volume:"))); err == nil {
+				vol = n
+			}
+		} else if strings.HasPrefix(part, "output muted:") {
+			muted = strings.EqualFold(strings.TrimSpace(strings.TrimPrefix(part, "output muted:")), "true")
+		}
+	}
+	return vol, muted
+}
+
+func sampleRealBrightness() *int {
+	if runtime.GOOS == "darwin" {
+		if _, err := exec.LookPath("m1ddc"); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+			defer cancel()
+			if out, err := exec.CommandContext(ctx, "m1ddc", "get", "luminance").Output(); err == nil {
+				if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil && n >= 0 && n <= 100 {
+					return &n
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func sampleDisplays() []adapters.DisplaySummary {
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "system_profiler", "SPDisplaysDataType", "-json").Output(); err == nil {
+			return adapters.ParseDarwinDisplaysJSON(string(out))
+		}
+	}
+	return nil
+}
+
+var reBootSec = regexp.MustCompile(`sec\s*=\s*(\d+)`)
+
+func sampleRealUptime(startedAt, now time.Time) int64 {
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "sysctl", "-n", "kern.boottime").Output(); err == nil {
+			if m := reBootSec.FindStringSubmatch(string(out)); len(m) == 2 {
+				if bootSec, err := strconv.ParseInt(m[1], 10, 64); err == nil && bootSec > 0 {
+					up := now.Unix() - bootSec
+					if up > 0 {
+						return up
+					}
+				}
+			}
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if raw, err := os.ReadFile("/proc/uptime"); err == nil {
+			if fields := strings.Fields(string(raw)); len(fields) > 0 {
+				if f, err := strconv.ParseFloat(fields[0], 64); err == nil && f > 0 {
+					return int64(f)
+				}
+			}
+		}
+	}
+	return int64(math.Max(1, now.Sub(startedAt).Seconds()))
 }
 
 func parseDarwinVMStatUsedBytes(text string) float64 {
@@ -289,30 +581,12 @@ func parseTrailingNumber(line string) float64 {
 	return n
 }
 
-func sampleThermalC(cpuPct float64) float64 {
-	if runtime.GOOS == "linux" {
-		if raw, err := os.ReadFile("/sys/class/thermal/thermal_zone0/temp"); err == nil {
-			if milli, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64); err == nil && milli > 0 {
-				if milli > 1000 {
-					return milli / 1000.0
-				}
-				return milli
-			}
-		}
-	}
-	return 44.0 + cpuPct*0.28
-}
-
-func sampleActiveApp() string {
-	return fmt.Sprintf("netdeck-bridge (%s/%s)", runtime.GOOS, runtime.GOARCH)
-}
-
-func thermalState(tempC float64) string {
+func thermalStateFromC(tempC float64) string {
 	switch {
 	case tempC >= 82:
-		return "critical"
+		return "throttled"
 	case tempC >= 70:
-		return "elevated"
+		return "warm"
 	default:
 		return "nominal"
 	}
@@ -332,7 +606,7 @@ func round1(v float64) float64 {
 	return math.Round(v*10) / 10
 }
 
-// Hub fans out periodic telemetry frames and real-time action events to WebSocket subscribers.
+// Hub fans out periodic telemetry frames, action events, discovery updates, and device state changes.
 type Hub struct {
 	collector *Collector
 	interval  time.Duration
@@ -343,10 +617,10 @@ type Hub struct {
 	clients map[int]chan Envelope
 }
 
-// NewHub constructs a telemetry broadcast hub.
+// NewHub constructs a live telemetry broadcast hub.
 func NewHub(collector *Collector, engine *actions.Engine, interval time.Duration) *Hub {
 	if interval <= 0 {
-		interval = 500 * time.Millisecond
+		interval = time.Second
 	}
 	h := &Hub{
 		collector: collector,
@@ -409,6 +683,17 @@ func (h *Hub) BroadcastActionEvent(evt actions.ActionEvent) {
 	h.broadcast(h.SnapshotEnvelope())
 }
 
+// BroadcastDiscoveryUpdate pushes a discovery_update envelope plus refreshed telemetry snapshot.
+func (h *Hub) BroadcastDiscoveryUpdate(summary any) {
+	h.broadcast(h.NextEnvelope("discovery_update", summary))
+	h.broadcast(h.SnapshotEnvelope())
+}
+
+// BroadcastDeviceState pushes an upstream device_state event (e.g. from Home Assistant WS).
+func (h *Hub) BroadcastDeviceState(evt adapters.StateChangeEvent) {
+	h.broadcast(h.NextEnvelope("device_state", evt))
+}
+
 // Run ticks periodic telemetry broadcasts until ctx is cancelled.
 func (h *Hub) Run(ctx context.Context) {
 	ticker := time.NewTicker(h.interval)
@@ -433,7 +718,7 @@ func (h *Hub) broadcast(env Envelope) {
 		select {
 		case ch <- env:
 		default:
-			// Drop oldest frame for lagging client rather than stalling hub.
+			// Drop frame for slow subscriber rather than stalling hub.
 		}
 	}
 }

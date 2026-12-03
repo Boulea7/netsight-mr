@@ -1,4 +1,5 @@
 import type { AcquisitionPhase, AestheticTheme, DeviceNode } from '../protocol/types'
+import { useI18n } from '../i18n'
 
 export interface TetherAnchorPoints {
   origin: { x: number; y: number }
@@ -28,7 +29,6 @@ function buildCubicPath(
   const c2x = from.x + dx * 0.62
   const c2y = to.y - dy * 0.12 - archBias * 0.45
 
-  // Point along cubic Bezier at t = 0.62 (clean open corridor near deck entry)
   const t = 0.62
   const mt = 1 - t
   const midX =
@@ -49,6 +49,7 @@ function buildCubicPath(
 }
 
 export function BezierTether({ points, device, phase, theme, pulseActionId }: BezierTetherProps) {
+  const { t } = useI18n()
   const isActive = Boolean(points && device && (phase === 'LOCKED' || phase === 'DECK_OPEN'))
   if (!isActive || !points || !device) {
     return null
@@ -93,7 +94,6 @@ export function BezierTether({ points, device, phase, theme, pulseActionId }: Be
         </linearGradient>
       </defs>
 
-      {/* Branch A: Locked Device -> Floating Live Screen Feed */}
       {feedCurve && points.feedTarget && (
         <g className="tether-branch">
           <path
@@ -134,7 +134,6 @@ export function BezierTether({ points, device, phase, theme, pulseActionId }: Be
         </g>
       )}
 
-      {/* Branch B: Locked Device -> Tiered Signal Action Deck */}
       {deckCurve && points.deckTarget && (
         <g className="tether-branch">
           <path
@@ -173,15 +172,14 @@ export function BezierTether({ points, device, phase, theme, pulseActionId }: Be
             strokeOpacity="0.55"
           />
 
-          {/* Mid-span telemetry callout */}
           <g transform={`translate(${deckCurve.mid.x.toFixed(1)}, ${(deckCurve.mid.y - 12).toFixed(1)})`}>
             <rect
-              x="-66"
+              x="-76"
               y="-12"
-              width="132"
+              width="152"
               height="24"
               rx="12"
-              fill={theme === 'cyber-optics' ? 'rgba(9, 16, 26, 0.86)' : 'rgba(240, 247, 253, 0.9)'}
+              fill={theme === 'cyber-optics' ? 'rgba(9, 16, 26, 0.88)' : 'rgba(240, 247, 253, 0.92)'}
               stroke={accentColor}
               strokeOpacity="0.55"
               strokeWidth="1"
@@ -196,14 +194,16 @@ export function BezierTether({ points, device, phase, theme, pulseActionId }: Be
               fill={theme === 'cyber-optics' ? '#e6f7ff' : '#0f2236'}
             >
               {pulseActionId
-                ? `TX // ${pulseActionId.toUpperCase()}`
-                : `LINK ${device.latency_ms.toFixed(1)}ms · ${device.signal_strength}dBm`}
+                ? t('tetherTx', { action: pulseActionId.toUpperCase() })
+                : t('tetherLink', {
+                    ms: device.latency_ms.toFixed(1),
+                    dbm: device.signal_strength,
+                  })}
             </text>
           </g>
         </g>
       )}
 
-      {/* Origin lock socket ring on the physical device */}
       <g>
         <circle
           cx={points.origin.x}
