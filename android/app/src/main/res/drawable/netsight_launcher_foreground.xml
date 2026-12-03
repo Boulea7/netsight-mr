@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:inset="15%">
+    <layer-list>
+        <item android:drawable="@drawable/icon_3d_layer_1" />
+        <item android:drawable="@drawable/icon_3d_layer_2" />
+    </layer-list>
+</inset>

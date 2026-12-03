@@ -32,6 +32,8 @@ jobs:
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/netdeck-bridge-darwin-arm64 ./cmd/netdeck-bridge
           CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/netdeck-bridge-linux-arm64 ./cmd/netdeck-bridge
           CGO_ENABLED=0 GOOS=linux  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/netdeck-bridge-linux-amd64 ./cmd/netdeck-bridge
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -o /tmp/netdeck-bridge-windows-amd64.exe ./cmd/netdeck-bridge
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o /tmp/netdeck-telemetry-windows.test.exe ./internal/telemetry
           /tmp/netdeck-bridge-linux-amd64 --version
 
   web:

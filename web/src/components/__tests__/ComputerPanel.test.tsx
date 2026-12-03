@@ -1,0 +1,198 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ComputerPanel } from '../../ComputerPanel'
+import {
+  computerOrigin, DEFAULT_BRIDGE_URL, HostHttpError, pairComputer,
+  parseComputerReadings, readComputer, restoreHostSession, withHostSample, type HostSample,
+} from '../../bridge/host'
+import { saveStoredBridgeSession, STORAGE_BRIDGE_TOKEN_KEY } from '../../bridge/client'
+
+const origin = 'https://my-computer.example'
+const session = { baseUrl: origin, token: 'fixture-session' }
+const payload = { host: { hostname: 'Fixture computer', cpu_percent: 0, ram_percent: 64 } }
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+
+beforeEach(() => {
+  localStorage.clear()
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+describe('paired computer', () => {
+  it('shows the measured tenths on the status and history screens', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    vi.stubGlobal('fetch', vi.fn(async () => json({ host: {
+      hostname: 'Public sample', os: 'windows/amd64', cpu_percent: 0.4, ram_percent: 59.4, ram_used_gb: 18.9, ram_total_gb: 31.8,
+    } })))
+    render(<ComputerPanel />)
+    await screen.findByRole('heading', { name: 'Public sample' })
+    expect(screen.getByText('Windows · x64')).toBeVisible()
+    expect(screen.getByText('0.4%')).toBeVisible()
+    expect(screen.getByText('59.4%')).toBeVisible()
+    expect(screen.getByText(/18\.9 GiB/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '最近采样' }))
+    expect(screen.getByRole('table')).toHaveTextContent('0.4%59.4%暂无读数')
+  })
+
+  it.each([200, 401])('ignores an old HTTP %i arriving after a resumed read', async status => {
+    saveStoredBridgeSession(origin, session.token)
+    let finish!: (response: Response) => void
+    const fetcher = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(json(payload))
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    for (const hidden of [true, false]) {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+      fireEvent(document, new Event('visibilitychange'))
+    }
+    await screen.findByRole('heading', { name: 'Fixture computer' })
+    await act(async () => finish(json({ host: { hostname: 'Older record', cpu_percent: 98 } }, status)))
+    expect(screen.getByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+    expect(restoreHostSession()).toEqual(session)
+    fireEvent.click(screen.getByRole('button', { name: '最近采样' }))
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getByRole('table')).not.toHaveTextContent('98%')
+  })
+
+  it('first launch makes no network request; manual pairing validates the address before sending a code', async () => {
+    const fetcher = vi.fn()
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '使用配对码' }))
+    fireEvent.change(screen.getByLabelText('伴侣地址'), { target: { value: 'http://untrusted.example' } })
+    fireEvent.change(screen.getByLabelText('六位配对码'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: '配对并连接' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTPS')
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('restores the v0.2 saved origin, reads a real zero, and treats absent GPU as unavailable', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    const fetcher = vi.fn(async (url: string) =>
+      url.endsWith('/host') ? json({}, 404) : json(payload))
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    expect(await screen.findByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+    expect(screen.getByText('0%')).toBeVisible()
+    expect(screen.getByText('暂无读数')).toBeVisible()
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([origin + '/api/v1/host', origin + '/api/v1/devices'])
+    fireEvent.click(screen.getByRole('button', { name: '最近采样' }))
+    expect(screen.getByRole('table', { name: '最近采样' })).toHaveTextContent('0%64%暂无读数')
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: '返回系统状态' }))
+    fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '更换电脑' }))
+    expect(screen.getByLabelText('伴侣地址')).toHaveValue(origin)
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '完成' }))
+    expect(screen.getByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+  })
+
+  it('keeps saved pairing on network failure, reconnects, and clears a session only after authorization rejection', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    const fetcher = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce(json(payload))
+    vi.stubGlobal('fetch', fetcher)
+    const ui = render(<ComputerPanel />)
+    expect(await screen.findByRole('button', { name: '重试' })).toBeVisible()
+    expect(restoreHostSession()).toEqual(session)
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+    ui.unmount()
+    fetcher.mockResolvedValueOnce(json({}, 401))
+    render(<ComputerPanel />)
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('配对已失效'))
+    expect(restoreHostSession()).toBeNull()
+    expect(screen.getByLabelText('伴侣地址')).toHaveValue(origin)
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(Array(3).fill(origin + '/api/v1/host'))
+  })
+
+  it('uses only the supplied origin and authenticated, nonredirecting requests; never downgrades on a denied grant', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(json({ token: 'fixture-session' })).mockResolvedValueOnce(json({}, 403))
+    vi.stubGlobal('fetch', fetcher)
+    expect(await pairComputer(origin, '123456')).toEqual(session)
+    const [pairUrl, pair] = fetcher.mock.calls[0]
+    expect(pairUrl).toBe(origin + '/api/v1/pair/claim')
+    expect(JSON.parse(pair.body)).toMatchObject({ host_only: true, code: '123456' })
+    await expect(readComputer(session, false)).rejects.toEqual(new HostHttpError(403))
+    const [readUrl, options] = fetcher.mock.calls[1]
+    expect(readUrl).toBe(origin + '/api/v1/host')
+    expect(options).toMatchObject({ redirect: 'error', credentials: 'omit', headers: { Authorization: 'Bearer fixture-session' } })
+    await expect(pairComputer(origin, null)).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts a fresh endpoint selection on re-pairing even when the companion address is unchanged', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(json({}, 404))
+      .mockResolvedValueOnce(json(payload))
+      .mockResolvedValueOnce(json({ token: 'second-fixture-session' }))
+      .mockResolvedValueOnce(json(payload))
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    await screen.findByRole('heading', { name: 'Fixture computer' })
+    fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '更换电脑' }))
+    fireEvent.change(screen.getByLabelText('六位配对码'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: '配对并连接' }))
+    await screen.findByRole('heading', { name: 'Fixture computer' })
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname))
+      .toEqual(['/api/v1/host', '/api/v1/devices', '/api/v1/pair/claim', '/api/v1/host'])
+    expect(fetcher.mock.calls[3][1].headers.Authorization).toBe('Bearer second-fixture-session')
+  })
+
+  it('recovers when a previously available legacy route is restricted, and preserves a genuine v0.2 denial', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(json({}, 403)).mockResolvedValueOnce(json(payload))
+      .mockResolvedValueOnce(json({}, 403)).mockResolvedValueOnce(json({}, 404))
+    vi.stubGlobal('fetch', fetcher)
+    expect((await readComputer(session, true)).legacy).toBe(false)
+    await expect(readComputer(session, true)).rejects.toEqual(new HostHttpError(403))
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname))
+      .toEqual(['/api/v1/devices', '/api/v1/host', '/api/v1/devices', '/api/v1/host'])
+  })
+
+  it('allows an unpaired user to reduce transparency and keeps the preference after reopening', async () => {
+    const initial = render(<ComputerPanel />)
+    fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+    const toggle = screen.getByRole('switch', { name: '减少透明度' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: '完成' }))
+    expect(screen.getByRole('main')).toHaveAttribute('data-surface', 'solid')
+    expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
+    initial.unmount()
+    render(<ComputerPanel />)
+    expect(screen.getByRole('main')).toHaveAttribute('data-surface', 'solid')
+  })
+
+  it('rejects ambiguous addresses and incomplete storage, and distinguishes zero from unsupported sensors', () => {
+    localStorage.setItem(STORAGE_BRIDGE_TOKEN_KEY, 'orphan-fixture')
+    expect(restoreHostSession()).toBeNull()
+    expect(computerOrigin(DEFAULT_BRIDGE_URL)).toBe(DEFAULT_BRIDGE_URL)
+    expect(computerOrigin('my-computer.example')).toBe(origin)
+    for (const value of ['http://my-computer.example', origin + '/other', origin + '?token=x', 'https://user@my-computer.example']) {
+      expect(computerOrigin(value)).toBeNull()
+    }
+    expect(parseComputerReadings({ host: { cpu_percent: 0, gpu_available: false, gpu_percent: 90 } }))
+      .toMatchObject({ cpu: 0, memory: null, gpu: null })
+    expect(() => parseComputerReadings({ devices: [] })).toThrow()
+  })
+
+  it('bounds recent records, coalesces an outage and retains the next measured zero', () => {
+    const data = parseComputerReadings(payload)
+    let history: HostSample[] = []
+    for (let i = 0; i < 15; i++) history = withHostSample(history, { time: new Date(i), data })
+    expect(history.map(entry => entry.time.getTime())).toEqual(Array.from({ length: 12 }, (_, i) => 14 - i))
+    const missed = withHostSample(history, { time: new Date(16), data: null })
+    expect(withHostSample(missed, { time: new Date(17), data: null })).toBe(missed)
+    const restored = withHostSample(missed, { time: new Date(18), data })
+    expect(restored.slice(0, 3).map(entry => entry.data?.cpu)).toEqual([0, undefined, 0])
+    expect(parseComputerReadings({ host: { os: 'windows/amd64', cpu_percent: 0, ram_percent: 0, ram_total_gb: 0 } }).cpu).toBeNull()
+    expect(parseComputerReadings({ host: { os: 'windows/amd64', cpu_percent: 0, ram_percent: 27, ram_total_gb: 12 } }).cpu).toBe(0)
+    expect(parseComputerReadings({ host: { os: 'windows/amd64', cpu_available: true, cpu_percent: 0, ram_available: false, ram_percent: 0, ram_total_gb: 0 } }))
+      .toMatchObject({ cpu: 0, memory: null, totalGB: null })
+  })
+})

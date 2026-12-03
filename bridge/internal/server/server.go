@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -73,6 +74,7 @@ func New(deps Dependencies) *Server {
 	mux.HandleFunc("/api/v1/pair/auto", s.handlePairAuto)
 
 	// Authenticated REST, Discovery, Protocol Hubs, Anchors & Video endpoints
+	mux.HandleFunc("/api/v1/host", s.requireAuth(pairing.HostReadScope, s.handleHost))
 	mux.HandleFunc("/api/v1/devices", s.requireAuth("telemetry:read", s.handleDevices))
 	mux.HandleFunc("/api/v1/devices/", s.handleDeviceSubroutes)
 	mux.HandleFunc("/api/v1/discovery/scan", s.requireAuth("telemetry:read", s.handleDiscoveryScan))
@@ -133,7 +135,9 @@ func (s *Server) requireAuth(scope string, next http.HandlerFunc) http.HandlerFu
 			})
 			return
 		}
-		if scope != "" && !sess.HasScope(scope) {
+		// Existing paired clients already have permission to read these host metrics.
+		legacyHostRead := scope == pairing.HostReadScope && sess.HasScope("telemetry:read")
+		if scope != "" && !sess.HasScope(scope) && !legacyHostRead {
 			writeJSON(w, http.StatusForbidden, map[string]any{
 				"ok":      false,
 				"error":   "insufficient_scope",
@@ -164,7 +168,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"version":                ServiceVersion,
 		"mode":                   "live",
 		"pair_required":          true,
-		"auto_pair_available":    pairing.IsLoopbackRequest(r),
+		"auto_pair_available":    pairing.IsLoopbackRequest(r) && localPairOrigin(r.Header.Get("Origin")),
 		"bridge_id":              "netsight-" + strings.ToLower(s.hostname),
 		"hostname":               s.hostname,
 		"devices_count":          total,
@@ -176,12 +180,25 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Native clients do not send Origin. Browser auto-pair is reserved for the local companion UI.
+func localPairOrigin(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	host := u.Hostname()
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+}
+
 func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeMethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	if !pairing.IsLoopbackRequest(r) {
+	if !pairing.IsLoopbackRequest(r) || !localPairOrigin(r.Header.Get("Origin")) {
 		writeJSON(w, http.StatusForbidden, map[string]any{
 			"ok":      false,
 			"error":   "loopback_required",
@@ -192,9 +209,10 @@ func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ClientName string `json:"client_name"`
 		Platform   string `json:"platform"`
+		HostOnly   bool   `json:"host_only"`
 	}
 	_ = decodeJSONBody(r, &req)
-	sess, err := s.deps.Pairing.AutoClaimLoopback(req.ClientName, req.Platform)
+	sess, err := s.deps.Pairing.AutoClaimLoopback(req.ClientName, req.Platform, req.HostOnly)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
 			"ok":      false,
@@ -222,6 +240,7 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		Code       string `json:"code"`
 		ClientName string `json:"client_name"`
 		Platform   string `json:"platform"`
+		HostOnly   bool   `json:"host_only"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
@@ -231,7 +250,7 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	sess, err := s.deps.Pairing.Claim(req.Code, req.ClientName, req.Platform)
+	sess, err := s.deps.Pairing.ClaimForPanel(req.Code, req.ClientName, req.Platform, req.HostOnly)
 	if err != nil {
 		status := http.StatusUnauthorized
 		errCode := "invalid_pairing_code"
@@ -254,6 +273,24 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		"scopes":     sess.Scopes,
 		"session_id": sess.ID,
 		"mode":       "live",
+	})
+}
+
+// handleHost exposes system readings without disclosing nearby devices, active windows or media.
+func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, http.MethodGet)
+		return
+	}
+	h := s.deps.Collector.SampleHost()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"host": map[string]any{
+			"hostname": h.Hostname, "model": h.Model, "os": h.OS,
+			"cpu_percent": h.CPUPercent, "ram_percent": h.RAMPercent,
+			"cpu_available": h.CPUAvailable, "ram_available": h.RAMAvailable,
+			"gpu_percent": h.GPUPercent, "gpu_available": h.GPUAvailable,
+			"ram_used_gb": h.RAMUsedGB, "ram_total_gb": h.RAMTotalGB,
+		},
 	})
 }
 

@@ -1,0 +1,568 @@
+package dev.netsight.mr.ui
+
+import android.content.Context
+import android.content.res.Configuration
+import android.content.res.Resources
+import android.net.Uri
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pico.spatial.ui.design.Text
+import dev.netsight.mr.R
+import dev.netsight.mr.network.ComputerReadings
+import dev.netsight.mr.network.HostHttpException
+import dev.netsight.mr.network.HostMonitor
+import dev.netsight.mr.network.NetDeckBridgeClient
+import dev.netsight.mr.network.SecureBridgeTokenStore
+import dev.netsight.mr.network.computerOrigin
+import dev.netsight.mr.network.HostSample
+import dev.netsight.mr.network.measuredPercent
+import dev.netsight.mr.network.withSample
+import java.io.IOException
+import java.text.DateFormat
+import java.text.NumberFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+private val Ink = Color(0xFF202522)
+private val Secondary = Color(0xFF545A57)
+private val Separator = Color(0xFFD5DAD6)
+private val Field = Color(0xFFF0F2F0)
+private val Tint = Color(0xFF39705A)
+private val ContentSurface = Color(0xFFFCFDFB)
+private val WindowShape = RoundedCornerShape(28.dp)
+private enum class PanelPage { Home, Settings, Pair, History }
+
+private fun errorMessage(error: Exception, pairing: Boolean): Int = when {
+    error is HostHttpException && error.status == 429 -> R.string.panel_error_limit
+    error is HostHttpException && error.status in setOf(401, 403) ->
+        if (pairing) R.string.panel_error_code else R.string.panel_error_expired
+    error is IOException -> R.string.panel_error_network
+    else -> R.string.panel_error_data
+}
+
+@Composable
+fun ComputerPanel() {
+    val context = LocalContext.current.applicationContext
+    val store = remember { SecureBridgeTokenStore(context) }
+    val monitor = remember { HostMonitor() }
+    val preferences = remember { context.getSharedPreferences("computer_panel", Context.MODE_PRIVATE) }
+    var reduceTransparency by remember { mutableStateOf(preferences.getBoolean("solid_controls", false)) }
+    val systemSolid = deviceNeedsSolidControls()
+    val solid = reduceTransparency || systemSolid
+    var english by remember { mutableStateOf(preferences.getBoolean("english", false)) }
+    val locale = if (english) Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE
+    val res = remember(locale, context) {
+        val configuration = Configuration(context.resources.configuration).apply { setLocale(locale) }
+        context.createConfigurationContext(configuration).resources
+    }
+
+    var session by remember { mutableStateOf(store.load()) }
+    var page by rememberSaveable { mutableStateOf(PanelPage.Home) }
+    var manual by rememberSaveable { mutableStateOf(false) }
+    var address by remember { mutableStateOf(session?.baseUrl.orEmpty()) }
+    var code by remember { mutableStateOf("") }
+    var pairingError by remember { mutableStateOf<Int?>(null) }
+    var pairing by remember { mutableStateOf(false) }
+    var forget by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var history by remember(session) { mutableStateOf(emptyList<HostSample>()) }
+    val lastSample = history.firstOrNull { it.readings != null }
+    var readError by remember(session) { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(session, reload) {
+        val paired = session ?: return@LaunchedEffect
+        val reader = monitor.reader(paired)
+        while (isActive) {
+            try {
+                val latest = reader.read()
+                if (!isActive || session != paired) return@LaunchedEffect
+                history = history.withSample(HostSample(System.currentTimeMillis(), latest))
+                readError = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isActive || session != paired) return@LaunchedEffect
+                val message = errorMessage(e, pairing = false)
+                if (message == R.string.panel_error_expired) {
+                    // This origin rejected its own saved token. A transient failure keeps the pairing intact.
+                    store.clear()
+                    address = paired.baseUrl
+                    manual = paired.baseUrl != NetDeckBridgeClient.DEFAULT_LOOPBACK_URL
+                    session = null
+                    pairingError = message
+                    page = PanelPage.Pair
+                    return@LaunchedEffect
+                }
+                history = history.withSample(HostSample(System.currentTimeMillis(), null))
+                readError = message
+            }
+            delay(if (readError == null) 5_000 else 10_000)
+        }
+    }
+
+    fun connect() {
+        if (pairing) return
+        val origin = if (manual) computerOrigin(address) else NetDeckBridgeClient.DEFAULT_LOOPBACK_URL
+        if (origin == null) {
+            pairingError = R.string.panel_error_address
+            return
+        }
+        val pairCode = if (manual) code else null
+        pairing = true
+        pairingError = null
+        scope.launch {
+            try {
+                val paired = monitor.pair(origin, pairCode)
+                store.save(paired)
+                session = paired
+                address = paired.baseUrl
+                code = ""
+                page = PanelPage.Home
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                pairingError = if (pairCode == null && e is HostHttpException && e.status == 403) {
+                    R.string.panel_error_network
+                } else errorMessage(e, pairing = true)
+            } finally {
+                pairing = false
+            }
+        }
+    }
+
+    val screen = if (session == null && page != PanelPage.Settings) PanelPage.Pair else page
+    val scrolling = key(screen) { rememberScrollState() }
+    Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(
+            Modifier.fillMaxWidth().toolbarSurface(solid).padding(horizontal = 22.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Image(painterResource(R.drawable.netsight_mark), contentDescription = null,
+                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)))
+            Text("NetSight", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            if (screen != PanelPage.Settings) {
+                PanelButton(res.getString(R.string.panel_settings), enabled = !pairing, icon = R.drawable.panel_settings_2) {
+                    code = ""
+                    page = PanelPage.Settings
+                }
+            }
+            PanelButton(if (english) "简体中文" else "English") {
+                english = !english
+                preferences.edit().putBoolean("english", english).apply()
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().weight(1f).clip(WindowShape).background(ContentSurface).verticalScroll(scrolling).padding(horizontal = 32.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                Modifier.widthIn(max = 680.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                when (screen) {
+                    PanelPage.Pair -> {
+                        ComputerIdentity(
+                            title = res.getString(R.string.panel_connect),
+                            model = "",
+                            subtitle = res.getString(if (manual) R.string.panel_remote_hint else R.string.panel_local_hint),
+                        )
+                        if (manual) {
+                            PanelField(res.getString(R.string.panel_address), address, enabled = !pairing) {
+                                address = it
+                                pairingError = null
+                            }
+                            PanelField(res.getString(R.string.panel_code), code, secret = true, enabled = !pairing) {
+                                code = it.filter { digit -> digit in '0'..'9' }.take(6)
+                                pairingError = null
+                            }
+                        }
+                        pairingError?.let { Detail(res.getString(it), alert = true) }
+                        PanelButton(
+                            res.getString(when {
+                                pairing -> R.string.panel_loading
+                                manual -> R.string.panel_pair
+                                else -> R.string.panel_local
+                            }),
+                            primary = true,
+                            enabled = !pairing && (!manual || (address.isNotBlank() && code.length == 6)),
+                            onClick = ::connect,
+                        )
+                        PanelButton(res.getString(if (manual) R.string.panel_tunnel else R.string.panel_other), enabled = !pairing) {
+                            manual = !manual
+                            code = ""
+                            pairingError = null
+                        }
+                        if (session != null) {
+                            PanelButton(res.getString(R.string.panel_cancel), enabled = !pairing) {
+                                page = PanelPage.Settings
+                                code = ""
+                                pairingError = null
+                            }
+                        }
+                    }
+                    PanelPage.Home -> {
+                        val computer = lastSample?.readings
+                        ComputerIdentity(
+                            title = computer?.hostname?.ifBlank { null } ?: res.getString(R.string.panel_home),
+                            model = computer?.model.orEmpty(),
+                            subtitle = listOfNotNull(computer?.model, computer?.os?.let(::displaySystem))
+                                .filter { it.isNotBlank() }.joinToString(" · "),
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val live = lastSample != null && readError == null
+                            Box(Modifier.size(9.dp).clip(CircleShape).background(if (live) Tint else Secondary))
+                            val label = when {
+                                readError != null -> R.string.panel_offline
+                                live -> R.string.panel_live
+                                else -> R.string.panel_waiting
+                            }
+                            Detail(res.getString(label))
+                            lastSample?.let {
+                                Detail(res.getString(R.string.panel_last, DateFormat.getTimeInstance(DateFormat.MEDIUM, locale).format(Date(it.receivedAt))))
+                            }
+                        }
+                        readError?.let {
+                            Detail(res.getString(it), alert = true)
+                            if (computer != null) Detail(res.getString(R.string.panel_stale))
+                            PanelButton(res.getString(R.string.panel_retry), primary = true) { reload++ }
+                        }
+                        if (computer != null) {
+                            Metrics(computer, res, locale) { page = PanelPage.History }
+                        } else if (history.isNotEmpty()) {
+                            PanelButton(res.getString(R.string.panel_history)) { page = PanelPage.History }
+                        }
+                    }
+                    PanelPage.History -> SampleHistory(history, res, locale) { page = PanelPage.Home }
+                    PanelPage.Settings -> {
+                        Title(res.getString(R.string.panel_settings))
+                        session?.let { Detail(Uri.parse(it.baseUrl).host.orEmpty()) }
+                        TransparencyPreference(
+                            label = res.getString(R.string.panel_reduce_transparency),
+                            enabled = !systemSolid, checked = solid,
+                            systemNote = if (systemSolid) res.getString(R.string.panel_system_display) else null,
+                        ) {
+                            reduceTransparency = it
+                            preferences.edit().putBoolean("solid_controls", it).apply()
+                        }
+                        if (forget && session != null) {
+                            Detail(res.getString(R.string.panel_forget_ask))
+                            PanelButton(res.getString(R.string.panel_forget), primary = true) {
+                                store.clear()
+                                session = null
+                                code = ""
+                                address = ""
+                                manual = false
+                                readError = null
+                                pairingError = null
+                                forget = false
+                                page = PanelPage.Pair
+                            }
+                            PanelButton(res.getString(R.string.panel_cancel)) { forget = false }
+                        } else {
+                            PanelButton(res.getString(R.string.panel_done), primary = true) { page = PanelPage.Home }
+                            if (session != null) PanelButton(res.getString(R.string.panel_change)) {
+                                manual = true
+                                code = ""
+                                pairingError = null
+                                page = PanelPage.Pair
+                            }
+                            if (session != null) PanelButton(res.getString(R.string.panel_forget)) { forget = true }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun displaySystem(os: String): String {
+    val name = when (os.substringBefore('/').lowercase(Locale.ROOT)) {
+        "darwin" -> "macOS"
+        "windows" -> "Windows"
+        "linux" -> "Linux"
+        else -> return os
+    }
+    return when (val arch = os.substringAfter('/', "").lowercase(Locale.ROOT)) {
+        "" -> name
+        "amd64" -> "$name · x64"
+        "arm64" -> "$name · ARM64"
+        "386" -> "$name · x86"
+        else -> "$name · $arch"
+    }
+}
+
+@Composable
+private fun ComputerIdentity(title: String, model: String, subtitle: String) {
+    // Only use a more specific silhouette when the companion identifies that form factor.
+    val reported = model.lowercase(Locale.ROOT)
+    val icon = when {
+        listOf("macbook", "notebook", "laptop", "thinkpad").any { it in reported } -> R.drawable.panel_laptop
+        "tower" in reported || "workstation" in reported -> R.drawable.panel_pc_case
+        else -> R.drawable.panel_monitor
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+        Box(Modifier.size(76.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFFE7EFE8)),
+            contentAlignment = Alignment.Center) {
+            Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(43.dp),
+                colorFilter = ColorFilter.tint(Color(0xFF32523E)))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Title(title)
+            if (subtitle.isNotBlank()) Detail(subtitle)
+        }
+    }
+}
+
+@Composable
+private fun Metrics(host: ComputerReadings, res: Resources, locale: Locale, onHistory: () -> Unit) {
+    val format = remember(locale) { NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 } }
+    val memoryUsed = host.memoryUsed
+    val memoryTotal = host.memoryTotal
+    val memoryDetail = if (memoryUsed != null && memoryTotal != null && memoryUsed >= 0 && memoryTotal > 0) {
+        res.getString(R.string.panel_ram_detail, format.format(memoryUsed), format.format(memoryTotal))
+    } else null
+    val metrics = listOf(
+        HostMetric(R.string.panel_cpu, R.drawable.panel_cpu, host.cpu),
+        HostMetric(R.string.panel_ram, R.drawable.panel_memory_stick, host.memory, memoryDetail),
+        HostMetric(R.string.panel_gpu, R.drawable.panel_gpu, host.gpu.takeUnless { host.gpuAvailable == false }),
+    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(res.getString(R.string.panel_overview), color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
+        PanelButton(res.getString(R.string.panel_history), onClick = onHistory)
+    }
+    Divider()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 550.dp) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(26.dp)) {
+                metrics.forEach { Meter(it, res, locale, Modifier.weight(1f)) }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                metrics.forEach { Meter(it, res, locale, Modifier.fillMaxWidth()) }
+            }
+        }
+    }
+}
+
+private data class HostMetric(val label: Int, val icon: Int, val value: Float?, val detail: String? = null)
+
+internal fun hostPercentFormatter(locale: Locale): NumberFormat =
+    NumberFormat.getPercentInstance(locale).apply { maximumFractionDigits = 1 }
+
+@Composable
+private fun SampleHistory(history: List<HostSample>, res: Resources, locale: Locale, onBack: () -> Unit) {
+    val clock = remember(locale) { java.text.SimpleDateFormat("HH:mm:ss", locale) }
+    val percent = remember(locale) { hostPercentFormatter(locale) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Title(res.getString(R.string.panel_history))
+        PanelButton(res.getString(R.string.panel_back_live), onClick = onBack)
+    }
+    Detail(res.getString(R.string.panel_history_scope))
+    if (history.isEmpty()) {
+        Detail(res.getString(R.string.panel_waiting))
+        return
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            listOf(res.getString(R.string.panel_received), "CPU", res.getString(R.string.panel_ram), "GPU")
+                .forEachIndexed { index, label ->
+                    Text(label, modifier = Modifier.weight(if (index == 0) 1.3f else 1f), color = Secondary, fontSize = 15.sp)
+                }
+        }
+        Divider()
+        history.forEach { sample ->
+            val data = sample.readings
+            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(clock.format(Date(sample.receivedAt)), modifier = Modifier.weight(1.3f), color = Ink, fontSize = 18.sp)
+                if (data == null) {
+                    Text(res.getString(R.string.panel_missed), modifier = Modifier.weight(3f), color = Secondary, fontSize = 16.sp)
+                } else {
+                    val values = listOf(data.cpu, data.memory, data.gpu.takeUnless { data.gpuAvailable == false })
+                    values.forEach { value ->
+                        val measured = value.measuredPercent()
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(measured?.let { percent.format(it / 100f) } ?: res.getString(R.string.panel_unavailable),
+                                color = if (measured == null) Secondary else Ink, fontSize = if (measured == null) 16.sp else 18.sp)
+                            if (measured != null) {
+                                Canvas(Modifier.width(48.dp).height(3.dp)) {
+                                    drawRect(Separator)
+                                    drawRect(Tint, size = Size(size.width * measured / 100f, size.height))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Divider()
+        }
+    }
+}
+
+@Composable
+private fun Meter(metric: HostMetric, res: Resources, locale: Locale, modifier: Modifier) {
+    val measured = metric.value.measuredPercent()
+    val formatter = remember(locale) { hostPercentFormatter(locale) }
+    Column(modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Image(painterResource(metric.icon), contentDescription = null, modifier = Modifier.size(19.dp),
+                colorFilter = ColorFilter.tint(Secondary))
+            Text(res.getString(metric.label), color = Secondary, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        }
+        Box(Modifier.heightIn(min = 43.dp), contentAlignment = Alignment.CenterStart) {
+            Text(measured?.let { formatter.format(it / 100.0) } ?: res.getString(R.string.panel_unavailable),
+                color = if (measured == null) Secondary else Ink, fontSize = if (measured == null) 17.sp else 34.sp,
+                fontWeight = if (measured == null) FontWeight.Normal else FontWeight.Medium, maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum"))
+        }
+        if (measured != null) {
+            Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+                val segments = 16
+                val gap = 2.dp.toPx()
+                val width = (size.width - gap * (segments - 1)) / segments
+                if (width > 0) repeat(segments) { index ->
+                    val start = Offset(index * (width + gap), 0f)
+                    drawRoundRect(Separator, start, Size(width, size.height), CornerRadius(1.dp.toPx()))
+                    val portion = (measured / 100f * segments - index).coerceIn(0f, 1f)
+                    if (portion > 0f) drawRoundRect(Tint, start, Size(width * portion, size.height), CornerRadius(1.dp.toPx()))
+                }
+            }
+        }
+        metric.detail?.let { Text(it, color = Secondary, fontSize = 15.sp, lineHeight = 21.sp) }
+    }
+}
+
+@Composable
+private fun Title(label: String) = Text(label, color = Ink, fontWeight = FontWeight.SemiBold,
+    fontSize = 34.sp, lineHeight = 42.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+@Composable
+private fun Detail(label: String, alert: Boolean = false) = Text(label, fontSize = 18.sp, lineHeight = 26.sp,
+    color = if (alert) Color(0xFF863C21) else Secondary)
+
+@Composable
+private fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(Separator))
+
+@Composable
+private fun PanelField(label: String, value: String, secret: Boolean = false, enabled: Boolean, onChange: (String) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, fontSize = 17.sp, color = Ink, fontWeight = FontWeight.Medium)
+        BasicTextField(
+            value = value, onValueChange = onChange, singleLine = true, enabled = enabled,
+            textStyle = TextStyle(fontSize = 20.sp, color = Ink),
+            keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.NumberPassword else KeyboardType.Uri),
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            cursorBrush = SolidColor(Ink), modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.semantics { contentDescription = label },
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Field).border(if (focused) 2.dp else 0.dp, if (focused) Tint else Color.Transparent, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) { inner() }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PanelButton(label: String, primary: Boolean = false, enabled: Boolean = true, icon: Int? = null, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    val pressed by interactions.collectIsPressedAsState()
+    val background = when {
+        !enabled -> Field
+        primary && pressed -> Color(0xFF264738)
+        primary && hovered -> Color(0xFF456B53)
+        primary -> Color(0xFF355A45)
+        pressed -> Color(0xFFD6E4D7)
+        hovered -> Color(0x86FFFFFF)
+        focused -> Field
+        else -> Color.Transparent
+    }
+    Box(Modifier.heightIn(min = 60.dp).clip(shape)
+        .background(background)
+        .border(2.dp, if (enabled && focused) Tint else Color.Transparent, shape)
+        .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = if (primary) 26.dp else 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (icon != null) Image(painterResource(icon), null, Modifier.size(19.dp), colorFilter = ColorFilter.tint(Ink))
+            Text(label, color = when { !enabled -> Secondary; primary -> Color.White; else -> Ink },
+                fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun TransparencyPreference(label: String, enabled: Boolean, checked: Boolean, systemNote: String?,
+    onChange: (Boolean) -> Unit) {
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(14.dp))
+            .border(2.dp, if (focused) Tint else Color.Transparent, RoundedCornerShape(14.dp))
+            .toggleable(value = checked, interactionSource = interactions, indication = null, enabled = enabled,
+                role = Role.Switch, onValueChange = onChange).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            if (systemNote != null) Detail(systemNote)
+        }
+        Box(Modifier.size(width = 48.dp, height = 28.dp).clip(CircleShape)
+            .background(if (checked) Tint else Color(0xFF839185)).padding(3.dp),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(ContentSurface))
+        }
+    }
+}

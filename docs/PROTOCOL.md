@@ -43,12 +43,21 @@ Issued session scopes:
 
 | Scope | Grants Access To |
 | :--- | :--- |
+| `host:read` | `GET /api/v1/host` (paired computer status) |
 | `telemetry:read` | `GET /api/v1/devices`, `GET /api/v1/devices/:id`, `GET\|POST /api/v1/discovery/scan`, `GET /api/v1/hubs`, `GET /api/v1/anchors`, `WS /ws/telemetry` |
 | `stream:read` | `GET /stream/:deviceId.mjpeg`, `GET /api/v1/devices/:id/snapshot.jpg`, `POST /api/v1/devices/:id/whep` |
 | `actions:execute` | `POST /api/v1/actions/confirm`, `POST /api/v1/actions/execute` |
 | `config:write` | `POST\|DELETE /api/v1/hubs/*`, `POST /api/v1/anchors`, `DELETE /api/v1/anchors/:deviceId` |
 
 Active sessions persist across bridge restarts in `~/.config/netsight-bridge/sessions.json` (`0600`, default TTL `604800s` / 7 days).
+
+### Paired computer panel
+
+The PICO and WebSpatial system status panels send `"host_only": true` when pairing. Updated companions issue a `host:read` session. `GET /api/v1/host` returns the paired computer's name, model, OS and CPU, memory and GPU readings. Sensors can be unavailable. A host-only session cannot enumerate other devices, configure a hub or execute an action. Prior paired sessions with `telemetry:read` may also read this endpoint.
+
+The panels read one snapshot at a time. The next read starts five seconds after a successful response, or ten seconds after a temporary failure. History uses the local receipt time. Utilization is reported in percentage points to one decimal place. The existing `ram_used_gb` and `ram_total_gb` fields carry GiB (2³⁰ bytes).
+
+When a v0.2 companion returns HTTP 404 for the host endpoint, the panel reads only the host object from its existing authenticated devices response. Each pairing starts by checking the host endpoint again. If a cached inventory endpoint becomes restricted or disappears after a companion upgrade, the panel checks the narrower host endpoint on that same origin. An interrupted connection retains the pairing; a rejected session requires pairing again. Local browser auto-pair requires a loopback origin.
 
 ### `GET /api/v1/health` (Public)
 

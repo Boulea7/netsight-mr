@@ -1,18 +1,23 @@
 {
   "name": "NetSight MR",
   "short_name": "NetSight",
-  "description": "Mixed Reality Spatial Device Profiler & Signal Action Deck for PICO Space Pro",
+  "description": "A shared-space status panel for your paired computer",
   "start_url": "/",
   "display": "standalone",
-  "theme_color": "#0b111a",
+  "icons": [
+    { "src": "/icons/app-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "/icons/app-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "/icons/app-maskable-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ],
+  "theme_color": "#f7f8f7",
   "background_color": "transparent",
   "baseplate_visibility": "hidden",
   "xr_main_scene": {
     "type": "window",
     "baseplate_visibility": "hidden",
     "default_size": {
-      "width": 1280,
-      "height": 800
+      "width": 940,
+      "height": 620
     },
     "world_scaling": "dynamic",
     "world_alignment": "gravityAligned"

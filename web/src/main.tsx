@@ -1,9 +1,8 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { SpatialBoot, type WebSpatialBootError } from '@webspatial/react-sdk'
-import { App } from './App'
-import './styles/tokens.css'
-import './styles/app.css'
+import { ComputerPanel } from './ComputerPanel'
+import './styles/computer.css'
 
 const rootEl = document.getElementById('root')
 if (!rootEl) {
@@ -17,7 +16,7 @@ createRoot(rootEl).render(
         console.error('[netsight-mr] SpatialBoot error:', err)
       }}
     >
-      <App />
+      <ComputerPanel />
     </SpatialBoot>
   </React.StrictMode>,
 )

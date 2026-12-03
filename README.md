@@ -1,5 +1,23 @@
 # NetSight MR
 
+NetSight 在 PICO Space Pro 的共享空间显示已配对电脑的处理器、内存和可用的 GPU 读数。打开应用即可恢复已有配对。窗口每五秒读一次；断线时保留上次更新时间，缺失的传感器显示「暂无读数」。
+
+首次使用，在电脑上运行 NetSight 伴侣。已有 USB 或无线本机通道时，选择「连接此电脑」。已配置 HTTPS 的远程伴侣可选「使用配对码」，输入伴侣地址和电脑显示的六位码。可在「连接设置」更换电脑或解除配对。
+
+在「系统状态」打开「最近采样」，可按时间比较本次连接最近 12 次读取的 CPU、内存和 GPU。百分比保留伴侣提供的一位小数，内存容量以 GiB 显示。断线期间显示「未收到采样」，恢复后继续记录。两端仅在当前会话内存中保留这些读数。[应用图标来源](docs/APP_ICON.md)
+
+![最近采样按一位小数显示 CPU 和内存，GPU 一栏显示暂无读数](docs/media/windows-samples-decimal.webp)
+
+桌面浏览器在 348 × 440 窗口回放 Windows 伴侣的三次实际采样。CPU 原始值依次为 7.4%、4.8% 和 4.6%，内存均为 59.4%。表中时间为浏览器收到回放样本的本地时间。
+
+Windows 用户可在 `bridge` 目录运行 `go build -o netdeck-bridge.exe ./cmd/netdeck-bridge` 构建当前版本。若只查看这台电脑的指标，可运行 `.\netdeck-bridge.exe -listen 127.0.0.1:9477 -discovery=false -mdns=false`，再通过已有的头显连接通道配对。内存可立即读取。CPU 利用率需要两个采样点，首次会显示缺测。多处理器组的 Windows 主机也会显示 CPU 缺测。
+
+The native PICO and WebSpatial clients open directly to the paired computer. Both read system metrics, mark stale samples during a disconnection, and offer an English language switch in the header. New companion builds grant the panel only `host:read` access through `GET /api/v1/host`. Older v0.2 companions can still supply the host portion of their existing authenticated status response.
+
+<details>
+<summary>v0.2.0 已发布版本、旧版截图和 Web 客户端历史资料 · Earlier release</summary>
+
+
 **Kiroshi Optics × ctOS Mixed Reality LAN Scanner, Multi-Protocol Smart Home CyberDeck & Hardware RTSP/CCTV Floating Windows for PICO Space Pro**  
 **面向 PICO Space Pro（PICO OS 6 原生 Spatial Compose 6.3.4 & WebSpatial React 2.0）的赛博 Kiroshi 光学视野 × ctOS 实景多协议设备透视中控与硬件解码悬浮监控台**
 
@@ -353,3 +371,5 @@ cd web && npm ci && npm run dev
 ## License
 
 Released under the [MIT License](LICENSE).
+
+</details>

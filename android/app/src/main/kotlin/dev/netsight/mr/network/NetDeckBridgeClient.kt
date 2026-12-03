@@ -106,11 +106,12 @@ class NetDeckBridgeClient(
     suspend fun claimAutoPair(
         baseUrl: String,
         clientName: String = "NetSight-MR-Android",
+        hostOnly: Boolean = false,
     ): Result<PairClaimResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val url = "${normalizeBaseUrl(baseUrl)}/api/v1/pair/auto"
             val payload = NetDeckProtocolParser.json.encodeToString(
-                PairAutoRequest(clientName = clientName),
+                PairAutoRequest(clientName = clientName, hostOnly = hostOnly),
             )
             val req = Request.Builder()
                 .url(url)
@@ -119,7 +120,7 @@ class NetDeckBridgeClient(
             httpClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IOException("Auto-pair rejected (${resp.code}): $body")
+                    throw HostHttpException(resp.code)
                 }
                 NetDeckProtocolParser.parsePairClaim(body)
             }
@@ -130,11 +131,12 @@ class NetDeckBridgeClient(
         baseUrl: String,
         code: String,
         clientName: String = "NetSight-MR-Android",
+        hostOnly: Boolean = false,
     ): Result<PairClaimResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val url = "${normalizeBaseUrl(baseUrl)}/api/v1/pair/claim"
             val payload = NetDeckProtocolParser.json.encodeToString(
-                PairClaimRequest(code = code.trim(), clientName = clientName),
+                PairClaimRequest(code = code.trim(), clientName = clientName, hostOnly = hostOnly),
             )
             val req = Request.Builder()
                 .url(url)
@@ -143,7 +145,7 @@ class NetDeckBridgeClient(
             httpClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw IOException("Pairing rejected (${resp.code}): $body")
+                    throw HostHttpException(resp.code)
                 }
                 NetDeckProtocolParser.parsePairClaim(body)
             }

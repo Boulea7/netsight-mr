@@ -25,8 +25,10 @@ type HostTelemetry struct {
 	Hostname          string                    `json:"hostname"`
 	Model             string                    `json:"model,omitempty"`
 	OS                string                    `json:"os"`
+	CPUAvailable      bool                      `json:"cpu_available"`
 	CPUPercent        float64                   `json:"cpu_percent"`
 	LoadAvg1m         float64                   `json:"load_avg_1m"`
+	RAMAvailable      bool                      `json:"ram_available"`
 	RAMPercent        float64                   `json:"ram_percent"`
 	RAMUsedGB         float64                   `json:"ram_used_gb"`
 	RAMTotalGB        float64                   `json:"ram_total_gb"`
@@ -73,6 +75,7 @@ type Collector struct {
 	mu            sync.Mutex
 	lastSample    time.Time
 	cachedHost    HostTelemetry
+	cpu           cpuSampler
 	lastDisplayAt time.Time
 	cachedDisplay []adapters.DisplaySummary
 }
@@ -108,7 +111,6 @@ func (c *Collector) SampleHost() HostTelemetry {
 	}
 	needDisplays := c.lastDisplayAt.IsZero() || now.Sub(c.lastDisplayAt) > 30*time.Second
 	cachedDisp := c.cachedDisplay
-	c.mu.Unlock()
 
 	displays := cachedDisp
 	if needDisplays {
@@ -117,9 +119,8 @@ func (c *Collector) SampleHost() HostTelemetry {
 		}
 	}
 
-	h := sampleRealHost(c.hostname, c.hwModel, c.startedAt, now, displays)
-
-	c.mu.Lock()
+	// Serialize counter reads and cache updates so concurrent clients share one interval.
+	h := c.sampleRealHost(now, displays)
 	c.cachedHost = h
 	c.lastSample = now
 	if needDisplays {
@@ -166,27 +167,28 @@ func (c *Collector) Snapshot() Payload {
 	}
 }
 
-func sampleRealHost(hostname, model string, startedAt, now time.Time, displays []adapters.DisplaySummary) HostTelemetry {
+func (c *Collector) sampleRealHost(now time.Time, displays []adapters.DisplaySummary) HostTelemetry {
 	var (
-		cpuPct, load1m               float64
+		cpuPct, load1m                float64
+		cpuAvail, ramAvail            bool
 		ramTotalGB, ramUsedGB, ramPct float64
-		gpuPct                       *float64
-		gpuAvail                     bool
-		tempC                        *float64
-		tempAvail                    bool
-		thermState                   string
-		activeApp                    string
-		activeTrack                  string
-		playing                      bool
-		volPct                       *int
-		muted                        bool
-		brightness                   *int
-		uptime                       int64
-		wg                           sync.WaitGroup
+		gpuPct                        *float64
+		gpuAvail                      bool
+		tempC                         *float64
+		tempAvail                     bool
+		thermState                    string
+		activeApp                     string
+		activeTrack                   string
+		playing                       bool
+		volPct                        *int
+		muted                         bool
+		brightness                    *int
+		uptime                        int64
+		wg                            sync.WaitGroup
 	)
 	wg.Add(7)
-	go func() { defer wg.Done(); cpuPct, load1m = sampleRealCPU() }()
-	go func() { defer wg.Done(); ramTotalGB, ramUsedGB, ramPct = sampleRealMemory() }()
+	go func() { defer wg.Done(); cpuPct, load1m, cpuAvail = c.cpu.sample() }()
+	go func() { defer wg.Done(); ramTotalGB, ramUsedGB, ramPct, ramAvail = sampleRealMemory() }()
 	go func() { defer wg.Done(); gpuPct, gpuAvail = sampleRealGPU() }()
 	go func() { defer wg.Done(); tempC, tempAvail, thermState = sampleRealThermal() }()
 	go func() { defer wg.Done(); activeApp = sampleRealActiveApp() }()
@@ -194,17 +196,19 @@ func sampleRealHost(hostname, model string, startedAt, now time.Time, displays [
 	go func() {
 		defer wg.Done()
 		brightness = sampleRealBrightness()
-		uptime = sampleRealUptime(startedAt, now)
+		uptime = sampleRealUptime(c.startedAt, now)
 	}()
 	wg.Wait()
 
 	return HostTelemetry{
-		Hostname:          hostname,
-		Model:             model,
+		Hostname:          c.hostname,
+		Model:             c.hwModel,
 		OS:                fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
 		CPUPercent:        round1(cpuPct),
+		CPUAvailable:      cpuAvail,
 		LoadAvg1m:         round1(load1m),
 		RAMPercent:        round1(ramPct),
+		RAMAvailable:      ramAvail,
 		RAMUsedGB:         round1(ramUsedGB),
 		RAMTotalGB:        round1(ramTotalGB),
 		GPUPercent:        gpuPct,
@@ -237,99 +241,6 @@ func readHardwareModel() string {
 		}
 	}
 	return ""
-}
-
-func sampleRealCPU() (cpuPct, load1m float64) {
-	cpus := float64(runtime.NumCPU())
-	if cpus <= 0 {
-		cpus = 1
-	}
-	if runtime.GOOS == "linux" {
-		if raw, err := os.ReadFile("/proc/loadavg"); err == nil {
-			fields := strings.Fields(string(raw))
-			if len(fields) > 0 {
-				if l, err := strconv.ParseFloat(fields[0], 64); err == nil {
-					load1m = l
-					cpuPct = clamp((l/cpus)*100.0, 0, 100)
-				}
-			}
-		}
-		return cpuPct, load1m
-	}
-	if runtime.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
-		defer cancel()
-		if out, err := exec.CommandContext(ctx, "sysctl", "-n", "vm.loadavg").Output(); err == nil {
-			s := strings.Trim(strings.TrimSpace(string(out)), "{}")
-			if fields := strings.Fields(s); len(fields) > 0 {
-				if l, err := strconv.ParseFloat(fields[0], 64); err == nil {
-					load1m = l
-				}
-			}
-		}
-		// Measure real aggregate instantaneous process CPU usage divided by logical cores
-		if out, err := exec.CommandContext(ctx, "ps", "-A", "-o", "%cpu").Output(); err == nil {
-			var sum float64
-			for i, line := range strings.Split(string(out), "\n") {
-				if i == 0 {
-					continue
-				}
-				if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
-					sum += v
-				}
-			}
-			cpuPct = clamp(sum/cpus, 0, 100)
-			return cpuPct, load1m
-		}
-		if load1m > 0 {
-			cpuPct = clamp((load1m/cpus)*100.0, 0, 100)
-		}
-	}
-	return cpuPct, load1m
-}
-
-func sampleRealMemory() (totalGB, usedGB, pct float64) {
-	if runtime.GOOS == "linux" {
-		if raw, err := os.ReadFile("/proc/meminfo"); err == nil {
-			var totalKB, availKB float64
-			for _, line := range strings.Split(string(raw), "\n") {
-				if strings.HasPrefix(line, "MemTotal:") {
-					if f := strings.Fields(line); len(f) >= 2 {
-						totalKB, _ = strconv.ParseFloat(f[1], 64)
-					}
-				} else if strings.HasPrefix(line, "MemAvailable:") {
-					if f := strings.Fields(line); len(f) >= 2 {
-						availKB, _ = strconv.ParseFloat(f[1], 64)
-					}
-				}
-			}
-			if totalKB > 0 {
-				totalGB = totalKB / (1024 * 1024)
-				usedGB = (totalKB - availKB) / (1024 * 1024)
-				pct = clamp((usedGB/totalGB)*100.0, 0, 100)
-				return totalGB, usedGB, pct
-			}
-		}
-	}
-	if runtime.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-		defer cancel()
-		if out, err := exec.CommandContext(ctx, "sysctl", "-n", "hw.memsize").Output(); err == nil {
-			if bytesVal, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64); err == nil && bytesVal > 0 {
-				totalGB = bytesVal / (1024 * 1024 * 1024)
-				if vmOut, err := exec.CommandContext(ctx, "vm_stat").Output(); err == nil {
-					used := parseDarwinVMStatUsedBytes(string(vmOut))
-					if used > 0 {
-						usedGB = used / (1024 * 1024 * 1024)
-						pct = clamp((usedGB/totalGB)*100.0, 0, 100)
-						return totalGB, usedGB, pct
-					}
-				}
-				return totalGB, 0, 0
-			}
-		}
-	}
-	return 0, 0, 0
 }
 
 var reIOAccelUtil = regexp.MustCompile(`"Device Utilization %"=(\d+)`)

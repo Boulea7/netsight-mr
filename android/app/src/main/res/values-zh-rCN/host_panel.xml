@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_home">我的电脑</string>
+    <string name="panel_connect">连接电脑</string>
+    <string name="panel_local_hint">在电脑上打开 NetSight 伴侣，然后通过已有的 USB 或无线通道连接。</string>
+    <string name="panel_local">连接此电脑</string>
+    <string name="panel_other">使用配对码</string>
+    <string name="panel_remote_hint">输入电脑上 NetSight 伴侣的 HTTPS 地址，以及它显示的六位配对码。</string>
+    <string name="panel_address">伴侣地址</string>
+    <string name="panel_code">六位配对码</string>
+    <string name="panel_pair">配对并连接</string>
+    <string name="panel_tunnel">使用已连接的电脑</string>
+    <string name="panel_loading">正在连接…</string>
+    <string name="panel_waiting">正在读取电脑状态…</string>
+    <string name="panel_error_network">无法连接。请确认电脑上的伴侣正在运行，并检查连接通道。</string>
+    <string name="panel_error_code">配对码已失效或不正确。请查看电脑上的最新配对码。</string>
+    <string name="panel_error_limit">尝试次数较多，请稍后使用新的配对码重试。</string>
+    <string name="panel_error_expired">配对已失效，请重新连接这台电脑。</string>
+    <string name="panel_error_address">请输入完整的 HTTPS 地址。本机通道可使用 http://127.0.0.1:9477。</string>
+    <string name="panel_error_data">伴侣未返回可用的电脑状态。请检查伴侣版本后重试。</string>
+    <string name="panel_live">已连接</string>
+    <string name="panel_offline">连接中断</string>
+    <string name="panel_retry">重试</string>
+    <string name="panel_last">上次更新 %1$s</string>
+    <string name="panel_cpu">处理器</string>
+    <string name="panel_ram">内存</string>
+    <string name="panel_gpu">图形处理器</string>
+    <string name="panel_unavailable">暂无读数</string>
+    <string name="panel_ram_detail">已用 %1$s GiB，共 %2$s GiB</string>
+    <string name="panel_settings">连接设置</string>
+    <string name="panel_forget">解除配对</string>
+    <string name="panel_forget_ask">要移除这台电脑的配对吗？</string>
+    <string name="panel_done">完成</string>
+    <string name="panel_cancel">取消</string>
+    <string name="panel_overview">系统状态</string>
+    <string name="panel_change">更换电脑</string>
+    <string name="panel_stale">以下为上次读取的状态。</string>
+    <string name="panel_reduce_transparency">减少透明度</string>
+    <string name="panel_system_display">已跟随设备设置</string>
+    <string name="panel_history">最近采样</string>
+    <string name="panel_history_scope">保留本次连接最近 12 次记录，最新的在上方。</string>
+    <string name="panel_back_live">返回系统状态</string>
+    <string name="panel_received">读取时间</string>
+    <string name="panel_missed">未收到采样</string>
+</resources>
