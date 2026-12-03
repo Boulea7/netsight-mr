@@ -37,6 +37,7 @@ func main() {
 		rtspURLFlag   = flag.String("rtsp-url", "", "optional IP camera RTSP/RTSPS relay source URL")
 		rtspDevFlag   = flag.String("rtsp-device", "camera-rtsp", "device ID to bind --rtsp-url relay frames")
 		mdnsFlag      = flag.Bool("mdns", true, "advertise _netsight._tcp via zero-dependency mDNS")
+		discoveryFlag = flag.Bool("discovery", true, "discover LAN devices on startup and during background refreshes")
 		scanInterval  = flag.Duration("scan-interval", 60*time.Second, "background LAN discovery refresh interval (0 to disable periodic rescans)")
 		intervalFlag  = flag.Duration("telemetry-interval", 0, "telemetry WebSocket push interval override (e.g. 1s)")
 		versionFlag   = flag.Bool("version", false, "print version and exit")
@@ -213,6 +214,9 @@ func main() {
 
 	// Initial live LAN discovery sweep + optional periodic refresh
 	go func() {
+		if !*discoveryFlag {
+			return
+		}
 		res := scanner.Scan(ctx, discovery.ScanOptions{Timeout: 3200 * time.Millisecond, ProbePorts: true})
 		engine.SyncDiscoveredDevices(res.Devices)
 		hub.BroadcastDiscoveryUpdate(map[string]any{

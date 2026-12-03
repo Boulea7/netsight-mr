@@ -287,6 +287,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		"host": map[string]any{
 			"hostname": h.Hostname, "model": h.Model, "os": h.OS,
 			"cpu_percent": h.CPUPercent, "ram_percent": h.RAMPercent,
+			"cpu_available": h.CPUAvailable, "ram_available": h.RAMAvailable,
 			"gpu_percent": h.GPUPercent, "gpu_available": h.GPUAvailable,
 			"ram_used_gb": h.RAMUsedGB, "ram_total_gb": h.RAMTotalGB,
 		},

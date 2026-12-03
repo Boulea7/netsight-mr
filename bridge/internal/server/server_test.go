@@ -513,6 +513,11 @@ func TestPairedHostPanelScopeAndResponse(t *testing.T) {
 			if len(got) != 1 || got["host"]["cpu_percent"] == nil {
 				t.Fatal("invalid host panel payload")
 			}
+			for _, flag := range []string{"cpu_available", "ram_available"} {
+				if _, ok := got["host"][flag].(bool); !ok {
+					t.Fatalf("host panel missing boolean %s", flag)
+				}
+			}
 			for _, field := range []string{"active_app", "active_track", "displays"} {
 				if _, ok := got["host"][field]; ok {
 					t.Fatalf("host panel disclosed %s", field)

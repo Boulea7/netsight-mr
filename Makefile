@@ -56,13 +56,14 @@ release-artifacts: build-android
 	cd bridge && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$(OUT_DIR)/netdeck-bridge-darwin-arm64" ./cmd/netdeck-bridge
 	cd bridge && CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$(OUT_DIR)/netdeck-bridge-linux-arm64" ./cmd/netdeck-bridge
 	cd bridge && CGO_ENABLED=0 GOOS=linux  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$(OUT_DIR)/netdeck-bridge-linux-amd64" ./cmd/netdeck-bridge
+	cd bridge && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -o "$(OUT_DIR)/netdeck-bridge-$(VERSION)-windows-amd64.exe" ./cmd/netdeck-bridge
 	cp android/app/build/outputs/apk/debug/app-debug.apk "$(OUT_DIR)/netsight-mr-$(VERSION)-debug.apk"
 	cp android/app/build/outputs/apk/release/app-release.apk "$(OUT_DIR)/netsight-mr-$(VERSION)-release.apk"
 	cd "$(OUT_DIR)" && \
 		tar -czf netdeck-bridge-$(VERSION)-darwin-arm64.tar.gz netdeck-bridge-darwin-arm64 && \
 		tar -czf netdeck-bridge-$(VERSION)-linux-arm64.tar.gz netdeck-bridge-linux-arm64 && \
 		tar -czf netdeck-bridge-$(VERSION)-linux-amd64.tar.gz netdeck-bridge-linux-amd64 && \
-		shasum -a 256 *.apk *.tar.gz > SHA256SUMS.txt
+		shasum -a 256 *.apk *.tar.gz netdeck-bridge-$(VERSION)-windows-amd64.exe > SHA256SUMS.txt
 	@ls -lh "$(OUT_DIR)"
 
 dev: build-bridge
