@@ -16,16 +16,20 @@
 
 ## Live On-Headset Preview Media / 真机实景预览
 
-> **Media Showcase Slots (PICO Space Pro `B3110` VST Passthrough + 4K Spatial Capture)**  
-> Real hardware captures, `<1.8 MB` animated WebP previews, and full 1080p/4K H.264 showcase reels are attached to [GitHub Releases](https://github.com/Boulea7/netsight-mr/releases) and dropped into `docs/media/` without bloating git history with raw `.mp4` binaries.
+> **Captured live on retail PICO Space Pro (`B3110`, PICO OS 6 Spatial Compose 6.3.4)**  
+> Real hardware spatial captures and an animated `<1 MB` WebP preview are embedded below; the full `1920×1080` H.264 showcase reel (`netsight-mr-v0.2.0-showcase.mp4`), signed Release/Debug 16 KB APKs, and cross-compiled `netdeck-bridge` binaries are attached to [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/netsight-mr/releases/tag/v0.2.0).
 
 <!-- MEDIA_SLOT:HERO_PREVIEW_START -->
-| View / 视角 | Spatial Feature / 空间特性 | Preview Asset Slot / 预览素材位 |
-| :--- | :--- | :--- |
-| **Kiroshi Optics HUD + Iris Reticle** | Contracting AGSL 4-corner iris reticle, Bézier Cyber-Tether & 12-RAM tactical gauge over live LAN targets | `docs/media/netsight-optics-hud.png` *(capture slot ready)* |
-| **Detached 3D `NetSightVideoStream`** | Floating Qualcomm hardware-decoded Media3 ExoPlayer RTSP/ONVIF camera & Mac display beside physical hardware | `docs/media/netsight-video-window.png` *(capture slot ready)* |
-| **4-Stage Truthful Onboarding & Protocol Hubs** | Live `NsdManager` LAN radar, 1-tap loopback auto-pair, Home Assistant / Matter / Mi Home / ONVIF / TV hub cards | `docs/media/netsight-onboarding.png` *(capture slot ready)* |
-| **Interactive MR Demo Reel (WebP + 4K MP4)** | Full Kiroshi gaze-lock → 3D floating CCTV/Mac feed → 1.5s Hold-to-Breach real device control | `docs/media/netsight-preview.webp` · [Release H.264 MP4](https://github.com/Boulea7/netsight-mr/releases) |
+<p align="center">
+  <img src="docs/media/preview.webp" alt="NetSight MR live on PICO Space Pro — real LAN Kiroshi Tactical Grid and live CPU/GPU telemetry" width="100%" />
+</p>
+
+| Live Kiroshi Optics Tactical Grid / 实景义眼战术网格 | Stage 0 Guided Live LAN Wizard / 阶段 0 四步真实联机向导 |
+| :---: | :---: |
+| ![NetSight MR Kiroshi Tactical Grid on PICO Space Pro](docs/media/optics-hud.png) | ![NetSight MR Stage 0 Guided Onboarding Wizard on PICO Space Pro](docs/media/onboarding-stage0.png) |
+| Non-overlapping 2-col Kiroshi Grid over live radar sweep with real LAN devices (`Q990H`, AirPlay, SSH) and live `CPU`/`GPU` telemetry | Zero-toy 4-stage live onboarding (`NsdManager` + 1-tap `127.0.0.1:9477` bridge auto-pair, Protocol Hubs & Pin to Reality) |
+
+🎬 **Full 1080p H.264 VR Showcase Video**: [`netsight-mr-v0.2.0-showcase.mp4`](https://github.com/Boulea7/netsight-mr/releases/download/v0.2.0/netsight-mr-v0.2.0-showcase.mp4)
 <!-- MEDIA_SLOT:HERO_PREVIEW_END -->
 
 ---
