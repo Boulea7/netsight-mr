@@ -1,0 +1,51 @@
+# NetSight MR — PICO Vibe Lab & Space Program 2026 Submission Kit
+
+> **CN Vibe Lab Prefix / 中国区参赛标题前缀**: `【PICO Space Program 参赛作品】NetSight MR — 混合现实多协议局域网雷达与实时视频空间工作台`  
+> **Global Devpost Track**: Android Track (Kotlin Spatial Compose 6.3.4) · *Best Agentic Workflow* · *Most Viral on Social*  
+> **Repository**: `https://github.com/Boulea7/netsight-mr` (MIT License, Open-Source & Extensible `SignalAdapter` Architecture)
+
+---
+
+## 1. README Showcase Badges (Ready to Embed)
+
+```markdown
+[![License: MIT](https://img.shields.io/badge/License-MIT-0ea5e9.svg)](LICENSE)
+[![PICO OS 6](https://img.shields.io/badge/PICO%20OS%206-Spatial%20Compose%206.3.4-f59e0b.svg)](android/vibelab.yaml)
+[![PXRC-Package-R1001](https://img.shields.io/badge/PXRC--R1001-3--Layer%201024px%20Icon-10b981.svg)](android/app/src/main/res/drawable/)
+[![Android 16 16KB ELF](https://img.shields.io/badge/Android%2016-arm64--v8a%20%7C%2016KB%20ELF-6366f1.svg)](android/app/build.gradle.kts)
+[![PICO Space Program 2026](https://img.shields.io/badge/PICO%20Space%20Program-2026%20Ready-ec4899.svg)](docs/CONTEST_SUBMISSION_KIT.md)
+```
+
+---
+
+## 2. Award Rubric Alignment (CN 100-Pt + Global 4×25%)
+
+| Criterion | NetSight MR Implementation |
+| :--- | :--- |
+| **Spatial Native Value & Multi-Window** | 3 coordinated PICO OS 6 spatial containers (`NetSightOpticsDeck` primary planar deck + detached `NetSightVideoStream` live RTSP/MJPEG/desktop feed window + `NetSightMRStage` mixed-reality passthrough stage) linked by an animated Bézier cyber-tether. |
+| **Zero Fake Data / Real Multi-Protocol Discovery** | Static Go `netdeck-bridge` (`:9477`) runs genuine concurrent mDNS/DNS-SD + SSDP/UPnP + ONVIF WS-Discovery + BSD ARP/OUI LAN scanning with real Home Assistant, Matter (`:5580`), Mi Home (`miIO`), LG/Samsung/AirPlay/Chromecast TV, macOS/DDC-CI, and SSH/WoL adapters. |
+| **Cloud Crystal Visuals & Ergonomics** | Dual **Kiroshi 2077 (Amber/Cyan)** & **ctOS Minimal (White/Cyan)** Cloud Crystal themes, AGSL optical reticle with `2.0s` gaze-dwell expansion ring, `>=60dp` hit targets, `1.5s` Tier-3 Hold-to-Breach confirmation ring, zero hover audio/haptic spam. |
+| **Input & Hardware Parity** | Eye-gaze + pinch, bare hand tracking, 6DoF Space Controller raycast + `rememberSpatialHapticFeedback()` + `OnBackInvokedCallback` (Y/B safe dismissal), and keyboard/mouse fallback. |
+| **Package & Release Hygiene** | `arm64-v8a`-only, 16 KB ELF aligned (`p_align >= 0x4000`, `useLegacyPackaging = false`), pixel-verified `PXRC-Package-R1001` 3-layer `1024×1024` spatial icon (`layer_0` inscribed circle `alpha == 255`), official `android/vibelab.yaml`, zero hardcoded IPs/tokens. |
+
+---
+
+## 3. `<3 Min` Real On-Headset Demo Shotlist (`02:40` Total)
+
+| Timecode | Segment | Exact On-Headset Action & Narration |
+| :---: | :--- | :--- |
+| **`0:00 – 0:15`** | **Spatial Wonder Hook** | Start directly inside PICO Space Pro `<10ms` VST passthrough. Gaze at a real LAN workstation/camera -> circular iris reticle & glowing cyan corner HUD (`ONLINE`) snaps on -> 2.0s dwell ring fills -> animated Bézier tether pulls out a crisp floating `NetSightVideoStream` window in mid-air. |
+| **`0:15 – 0:40`** | **Real-World Problem & Live Scan** | Show 1-tap loopback bridge connect (`127.0.0.1:9477`) discovering real LAN devices (Mac, speakers, TVs, cameras) via mDNS/SSDP/ONVIF/ARP — emphasize zero fake demo stubs and zero manual YAML editing required. |
+| **`0:40 – 1:40`** | **Multi-Window & Protocol Control Loop** | Toggle **Kiroshi 2077 ↔ ctOS** theme -> open Protocol Hub -> trigger safe read telemetry & real device action -> demonstrate Tier-3 `1.5s` Hold-to-Breach safety ring with release-cancel recovery -> pop out a second live desktop/camera window side-by-side. |
+| **`1:40 – 2:15`** | **Open Architecture & AI Workflow** | Display the Go `SignalAdapter` + Kotlin Spatial Compose + WebSpatial 2.0 Mermaid diagram; show `go test ./...`, `./gradlew assembleDebug`, and `spatial-lint --strict` green outputs. |
+| **`2:15 – 2:40`** | **1-Command Repro & Closing** | Show `git clone` -> `./bridge/bin/netdeck-bridge` + APK install on Space Pro; highlight MIT open-source extensibility & 6DoF controller/tracker roadmap. |
+
+---
+
+## 4. Vibe Lab Media & Verification Asset Checklist
+
+- [x] `PXRC-Package-R1001` 3-layer `1024×1024` icon (`icon_3d_layer_0/1/2.png` + `icon_3d_sdf_0/1/2.png`, `layer_0` `circleMinA == 255`)
+- [x] `2560×1440` Wide Showcase Banner (`android/assets/banner-wide-2560x1440.png`) derived from verified privacy-scrubbed real on-headset capture (`spacepro system preflight` 5/5 OK)
+- [x] `1024×1024` Square Showcase Banner (`android/assets/banner-square-1024x1024.png`) derived from verified privacy-scrubbed real on-headset capture (`spacepro system preflight` 5/5 OK)
+- [x] Real on-headset privacy-scrubbed VR/MR demo MP4 (`netsight-mr-v0.2.0-showcase.mp4`, `1920×1080 @ 30fps`) attached to GitHub Release `v0.2.0` + `<1.8 MB` animated WebP preview (`docs/media/preview.webp`) embedded in `README.md`
+- [x] `spacepro system preflight` (5/5 OK), `spatial-lint --strict` (33 files, 0/0), & zero-leak privacy audit passed

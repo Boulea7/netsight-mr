@@ -9,8 +9,9 @@
 [![WebSpatial 2.0](https://img.shields.io/badge/WebSpatial-React%202.0-38bdf8.svg)](#quick-start-and-wireless-space-pro-auto-pair)
 [![Go Bridge](https://img.shields.io/badge/netdeck--bridge-Go%201.26%20Live%20LAN-10b981.svg)](docs/PROTOCOL.md)
 [![16KB ELF](https://img.shields.io/badge/Android%20ABI-arm64--v8a%20%7C%2016KB%20ELF-8b5cf6.svg)](#pico-space-pro-engineering-and-security)
+[![PICO Space Program 2026](https://img.shields.io/badge/PICO%20Space%20Program-2026%20Ready-ec4899.svg)](docs/CONTEST_SUBMISSION_KIT.md)
 
-**[English](#english) · [简体中文](#简体中文) · [Wire Protocol (`docs/PROTOCOL.md`)](docs/PROTOCOL.md) · [AI Agent Skill (`skills/netsight/SKILL.md`)](skills/netsight/SKILL.md)**
+**[English](#english) · [简体中文](#简体中文) · [Wire Protocol (`docs/PROTOCOL.md`)](docs/PROTOCOL.md) · [AI Agent Skill (`skills/netsight/SKILL.md`)](skills/netsight/SKILL.md) · [Contest Submission Kit (`docs/CONTEST_SUBMISSION_KIT.md`)](docs/CONTEST_SUBMISSION_KIT.md)**
 
 ---
 
