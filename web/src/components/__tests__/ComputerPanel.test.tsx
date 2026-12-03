@@ -84,6 +84,36 @@ describe('paired computer', () => {
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
+  it('starts a fresh endpoint selection on re-pairing even when the companion address is unchanged', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(json({}, 404))
+      .mockResolvedValueOnce(json(payload))
+      .mockResolvedValueOnce(json({ token: 'second-fixture-session' }))
+      .mockResolvedValueOnce(json(payload))
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    await screen.findByRole('heading', { name: 'Fixture computer' })
+    fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '更换电脑' }))
+    fireEvent.change(screen.getByLabelText('六位配对码'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: '配对并连接' }))
+    await screen.findByRole('heading', { name: 'Fixture computer' })
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname))
+      .toEqual(['/api/v1/host', '/api/v1/devices', '/api/v1/pair/claim', '/api/v1/host'])
+    expect(fetcher.mock.calls[3][1].headers.Authorization).toBe('Bearer second-fixture-session')
+  })
+
+  it('recovers when a previously available legacy route is restricted, and preserves a genuine v0.2 denial', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(json({}, 403)).mockResolvedValueOnce(json(payload))
+      .mockResolvedValueOnce(json({}, 403)).mockResolvedValueOnce(json({}, 404))
+    vi.stubGlobal('fetch', fetcher)
+    expect((await readComputer(session, true)).legacy).toBe(false)
+    await expect(readComputer(session, true)).rejects.toEqual(new HostHttpError(403))
+    expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname))
+      .toEqual(['/api/v1/devices', '/api/v1/host', '/api/v1/devices', '/api/v1/host'])
+  })
+
   it('rejects ambiguous addresses and incomplete storage, and distinguishes zero from unsupported sensors', () => {
     localStorage.setItem(STORAGE_BRIDGE_TOKEN_KEY, 'orphan-fixture')
     expect(restoreHostSession()).toBeNull()

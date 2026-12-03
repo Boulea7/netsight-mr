@@ -120,13 +120,25 @@ export async function readComputer(session: HostSession, legacy: boolean, signal
   const origin = computerOrigin(session.baseUrl)
   if (!origin || !session.token) throw new TypeError('Invalid pairing')
   const read = (path: string) => readJSON(origin, path, { headers: { Authorization: 'Bearer ' + session.token } }, signal)
-  if (!legacy) {
+  async function readHostIfAvailable(): Promise<ComputerReadings | null> {
     try {
-      return { host: parseComputerReadings(await read('/api/v1/host')), legacy: false }
+      return parseComputerReadings(await read('/api/v1/host'))
     } catch (error) {
       if (!(error instanceof HostHttpError) || error.status !== 404) throw error
+      return null
     }
   }
-  // The v0.2 bridge embeds its own host readings in this existing authenticated response.
-  return { host: parseComputerReadings(await read('/api/v1/devices')), legacy: true }
+  if (!legacy) {
+    const host = await readHostIfAvailable()
+    if (host) return { host, legacy: false }
+  }
+  try {
+    // The v0.2 companion embeds its own host readings in this authenticated response.
+    return { host: parseComputerReadings(await read('/api/v1/devices')), legacy: true }
+  } catch (error) {
+    if (!legacy || !(error instanceof HostHttpError) || (error.status !== 403 && error.status !== 404)) throw error
+    const host = await readHostIfAvailable()
+    if (!host) throw error
+    return { host, legacy: false }
+  }
 }

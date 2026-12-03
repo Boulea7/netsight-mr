@@ -54,7 +54,6 @@ class HostMonitor(
         .build(),
 ) {
     private val bridge = NetDeckBridgeClient(http)
-    private var legacyOrigin: String? = null
 
     suspend fun pair(address: String, code: String?): StoredBridgeSession {
         val origin = requireNotNull(computerOrigin(address))
@@ -69,10 +68,37 @@ class HostMonitor(
         return StoredBridgeSession(origin, claim.token, claim.sessionId, claim.expiresAt)
     }
 
-    suspend fun read(session: StoredBridgeSession): ComputerReadings = withContext(Dispatchers.IO) {
-        val origin = requireNotNull(computerOrigin(session.baseUrl))
-        fun request(path: String): ComputerReadings {
-            val request = Request.Builder().url("$origin$path")
+    fun reader(session: StoredBridgeSession) = Reader(session)
+
+    inner class Reader internal constructor(private val session: StoredBridgeSession) {
+        private val origin = computerOrigin(session.baseUrl)
+        private var legacy = false
+
+        suspend fun read(): ComputerReadings = withContext(Dispatchers.IO) {
+            // A fresh pairing gets a fresh reader even when the companion uses the same loopback tunnel.
+            if (!legacy) {
+                readHostIfAvailable()?.let { return@withContext it }
+            }
+            try {
+                request("/api/v1/devices").also { legacy = true }
+            } catch (err: HostHttpException) {
+                // A live upgrade may restrict its old inventory route while still granting host status.
+                if (!legacy || (err.status != 403 && err.status != 404)) throw err
+                legacy = false
+                readHostIfAvailable() ?: throw err
+            }
+        }
+
+        private fun readHostIfAvailable(): ComputerReadings? = try {
+            request("/api/v1/host")
+        } catch (err: HostHttpException) {
+            if (err.status != 404) throw err
+            null
+        }
+
+        private fun request(path: String): ComputerReadings {
+            val base = requireNotNull(origin)
+            val request = Request.Builder().url("$base$path")
                 .header("Authorization", "Bearer ${session.token}")
                 .build()
             return http.newCall(request).execute().use { response ->
@@ -80,15 +106,5 @@ class HostMonitor(
                 ComputerReadings.parse(response.body?.string().orEmpty())
             }
         }
-
-        if (origin != legacyOrigin) {
-            try {
-                return@withContext request("/api/v1/host")
-            } catch (err: HostHttpException) {
-                if (err.status != 404) throw err
-            }
-        }
-        // v0.2 includes host readings in the devices response. No discovery request is needed.
-        request("/api/v1/devices").also { legacyOrigin = origin }
     }
 }

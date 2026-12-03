@@ -38,7 +38,7 @@ class HostMonitorTest {
             requested += req.url.encodedPath
             200 to liveHost
         }
-        val host = monitor.read(session)
+        val host = monitor.reader(session).read()
         assertEquals(listOf("/api/v1/host"), requested)
         assertEquals(0f, host.cpu!!, 0f)
         assertNull(host.gpu)
@@ -51,12 +51,48 @@ class HostMonitorTest {
             requested += req.url.encodedPath
             if (req.url.encodedPath == "/api/v1/host") 404 to "{}" else 200 to liveHost
         }
-        repeat(2) { legacy.read(session) }
+        val legacySession = legacy.reader(session)
+        repeat(2) { legacySession.read() }
         assertEquals(listOf("/api/v1/host", "/api/v1/devices", "/api/v1/devices"), requested)
         requested.clear()
         val rejected = monitor { req -> requested += req.url.encodedPath; 401 to "{}" }
-        assertEquals(401, (runCatching { rejected.read(session) }.exceptionOrNull() as HostHttpException).status)
+        assertEquals(401, (runCatching { rejected.reader(session).read() }.exceptionOrNull() as HostHttpException).status)
         assertEquals(listOf("/api/v1/host"), requested)
+    }
+
+    @Test fun newPairingAtTheSameAddressProbesHostBeforeUsingItsNewGrant() = runBlocking {
+        val calls = mutableListOf<String>()
+        val monitor = monitor { request ->
+            calls += request.url.encodedPath
+            when (request.url.encodedPath) {
+                "/api/v1/pair/claim" -> 200 to """{"token":"new-test-session","scopes":["host:read"]}"""
+                "/api/v1/host" -> if (request.header("Authorization") == "Bearer new-test-session") 200 to liveHost else 404 to "{}"
+                "/api/v1/devices" -> 200 to liveHost
+                else -> error("Unexpected endpoint")
+            }
+        }
+        monitor.reader(session).read()
+        val pairedAgain = monitor.pair(origin, "123456")
+        monitor.reader(pairedAgain).read()
+        assertEquals(listOf("/api/v1/host", "/api/v1/devices", "/api/v1/pair/claim", "/api/v1/host"), calls)
+    }
+
+    @Test fun cachedLegacyRouteCanBeReplacedWithoutDiscardingAWorkingGrant() = runBlocking {
+        var upgraded = false
+        val calls = mutableListOf<String>()
+        val monitor = monitor { request ->
+            calls += request.url.encodedPath
+            if (request.url.encodedPath == "/api/v1/host") {
+                if (upgraded) 200 to liveHost else 404 to "{}"
+            } else {
+                if (upgraded) 403 to "{}" else 200 to liveHost
+            }
+        }
+        val reader = monitor.reader(session)
+        reader.read()
+        upgraded = true
+        repeat(2) { reader.read() }
+        assertEquals(listOf("/api/v1/host", "/api/v1/devices", "/api/v1/devices", "/api/v1/host", "/api/v1/host"), calls)
     }
 
     @Test fun absentHostIsAnErrorInsteadOfAZeroValuedComputer() {

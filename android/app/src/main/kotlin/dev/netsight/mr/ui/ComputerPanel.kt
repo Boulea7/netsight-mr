@@ -112,9 +112,10 @@ fun ComputerPanel() {
 
     LaunchedEffect(session, reload) {
         val paired = session ?: return@LaunchedEffect
+        val reader = monitor.reader(paired)
         while (isActive) {
             try {
-                val latest = monitor.read(paired)
+                val latest = reader.read()
                 if (session != paired) return@LaunchedEffect
                 readings = latest
                 updated = Date()
