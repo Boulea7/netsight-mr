@@ -2,15 +2,18 @@ package dev.netsight.mr.network
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import kotlin.coroutines.resumeWithException
 
 class HostHttpException(val status: Int) : IOException("HTTP $status")
 
@@ -85,12 +88,12 @@ class HostMonitor(
         private val origin = computerOrigin(session.baseUrl)
         private var legacy = false
 
-        suspend fun read(): ComputerReadings = withContext(Dispatchers.IO) {
+        suspend fun read(): ComputerReadings {
             // A fresh pairing gets a fresh reader even when the companion uses the same loopback tunnel.
             if (!legacy) {
-                readHostIfAvailable()?.let { return@withContext it }
+                readHostIfAvailable()?.let { return it }
             }
-            try {
+            return try {
                 request("/api/v1/devices").also { legacy = true }
             } catch (err: HostHttpException) {
                 // A live upgrade may restrict its old inventory route while still granting host status.
@@ -100,21 +103,33 @@ class HostMonitor(
             }
         }
 
-        private fun readHostIfAvailable(): ComputerReadings? = try {
+        private suspend fun readHostIfAvailable(): ComputerReadings? = try {
             request("/api/v1/host")
         } catch (err: HostHttpException) {
             if (err.status != 404) throw err
             null
         }
 
-        private fun request(path: String): ComputerReadings {
+        private suspend fun request(path: String): ComputerReadings {
             val base = requireNotNull(origin)
             val request = Request.Builder().url("$base$path")
                 .header("Authorization", "Bearer ${session.token}")
                 .build()
-            return http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw HostHttpException(response.code)
-                ComputerReadings.parse(response.body?.string().orEmpty())
+            val call = http.newCall(request)
+            return suspendCancellableCoroutine { pending ->
+                pending.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) = pending.resumeWithException(e)
+
+                    override fun onResponse(call: Call, response: Response) {
+                        pending.resumeWith(runCatching {
+                            response.use {
+                                if (!it.isSuccessful) throw HostHttpException(it.code)
+                                ComputerReadings.parse(it.body?.string().orEmpty())
+                            }
+                        })
+                    }
+                })
             }
         }
     }

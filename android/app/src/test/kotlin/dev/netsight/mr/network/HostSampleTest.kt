@@ -1,11 +1,25 @@
 package dev.netsight.mr.network
 
+import dev.netsight.mr.ui.displaySystem
+import dev.netsight.mr.ui.hostPercentFormatter
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 
 class HostSampleTest {
+    @Test fun measuredTenthsRemainDistinctFromIdleInBothPanelLanguages() {
+        assertEquals("Windows · x64", displaySystem("windows/amd64"))
+        assertEquals("macOS", displaySystem("darwin"))
+        assertEquals("OtherOS", displaySystem("OtherOS"))
+        listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE).forEach { locale ->
+            val format = hostPercentFormatter(locale)
+            assertEquals(listOf("0%", "0.4%", "4.6%", "4.8%", "59.4%"),
+                listOf(0.0, 0.4, 4.6, 4.8, 59.4).map { format.format(it / 100) })
+        }
+    }
+
     @Test fun boundedHistoryKeepsAnOutageOnceAndReceivesTheNextRealZero() {
         val real = ComputerReadings(cpu = 0f)
         var history = emptyList<HostSample>()

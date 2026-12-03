@@ -25,8 +25,8 @@
     <string name="panel_cpu">Processor</string>
     <string name="panel_ram">Memory</string>
     <string name="panel_gpu">Graphics</string>
-    <string name="panel_unavailable">Unavailable</string>
-    <string name="panel_ram_detail">%1$s GB of %2$s GB used</string>
+    <string name="panel_unavailable">No data</string>
+    <string name="panel_ram_detail">%1$s GiB of %2$s GiB used</string>
     <string name="panel_settings">Connection settings</string>
     <string name="panel_forget">Unpair</string>
     <string name="panel_forget_ask">Remove the pairing for this computer?</string>

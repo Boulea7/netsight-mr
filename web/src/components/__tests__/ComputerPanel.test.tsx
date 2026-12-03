@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ComputerPanel } from '../../ComputerPanel'
 import {
@@ -20,6 +20,42 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('paired computer', () => {
+  it('shows the measured tenths on the status and history screens', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    vi.stubGlobal('fetch', vi.fn(async () => json({ host: {
+      hostname: 'Public sample', os: 'windows/amd64', cpu_percent: 0.4, ram_percent: 59.4, ram_used_gb: 18.9, ram_total_gb: 31.8,
+    } })))
+    render(<ComputerPanel />)
+    await screen.findByRole('heading', { name: 'Public sample' })
+    expect(screen.getByText('Windows · x64')).toBeVisible()
+    expect(screen.getByText('0.4%')).toBeVisible()
+    expect(screen.getByText('59.4%')).toBeVisible()
+    expect(screen.getByText(/18\.9 GiB/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '最近采样' }))
+    expect(screen.getByRole('table')).toHaveTextContent('0.4%59.4%暂无读数')
+  })
+
+  it.each([200, 401])('ignores an old HTTP %i arriving after a resumed read', async status => {
+    saveStoredBridgeSession(origin, session.token)
+    let finish!: (response: Response) => void
+    const fetcher = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(json(payload))
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    for (const hidden of [true, false]) {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+      fireEvent(document, new Event('visibilitychange'))
+    }
+    await screen.findByRole('heading', { name: 'Fixture computer' })
+    await act(async () => finish(json({ host: { hostname: 'Older record', cpu_percent: 98 } }, status)))
+    expect(screen.getByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+    expect(restoreHostSession()).toEqual(session)
+    fireEvent.click(screen.getByRole('button', { name: '最近采样' }))
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getByRole('table')).not.toHaveTextContent('98%')
+  })
+
   it('first launch makes no network request; manual pairing validates the address before sending a code', async () => {
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)

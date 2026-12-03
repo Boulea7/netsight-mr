@@ -70,6 +70,7 @@ nav button { padding-inline: 12px; }
 .sample-history th:first-child { width: 31%; }
 .sample-history th { font-weight: 500; }
 .sample-history thead, .sample-missed { color: #535d55; }
+.sample-history small { display: block; font-size: 16px; text-wrap: balance; }
 .sample-history i { display: block; width: min(48px, 84%); height: 3px; background: #d5dad6; }
 .sample-history b { display: block; height: 100%; background: #39705a; }
 .transparency-preference {
@@ -133,7 +134,11 @@ input { width: 100%; min-height: 56px; padding: 9px 15px; border: 0; border-radi
 .metric progress::-moz-progress-bar { background: #527762; }
 @media (max-width: 580px) {
   .computer-window { width: calc(100% - 14px); min-height: calc(100dvh - 14px); margin: 7px auto; }
-  header { top: 7px; }
+  header { top: 7px; column-gap: 6px; }
+  .mark { gap: 7px; font-size: 18px; }
+  .mark img { width: 28px; height: 28px; }
+  .section-heading > button { padding-inline: 10px; }
+  .sample-history :is(th, td), .sample-history th:first-child { width: auto; padding-inline: 1px; }
   .panel-content { padding-inline: 17px; }
   .device-tile { width: 60px; height: 60px; border-radius: 16px; }
   .device-tile img { width: 33px; height: 33px; }
@@ -141,8 +146,8 @@ input { width: 100%; min-height: 56px; padding: 9px 15px; border: 0; border-radi
   .metric { display: grid; grid-template-columns: 1fr auto; gap: 5px; }
   .metric dd { font-size: 27px; min-height: auto; }
   .metric progress, .metric small { grid-column: 1/-1; }
-  nav { font-size: 15px; }
-  nav button { padding-inline: 8px; }
+  nav { font-size: 15px; gap: 4px; }
+  nav button { padding-inline: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 @media (forced-colors: active) {

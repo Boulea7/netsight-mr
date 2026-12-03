@@ -31,7 +31,7 @@ const strings = {
     expired: 'Your pairing has expired. Connect this computer again.', invalidCode: 'Check the current pairing code on your computer and try again.',
     limit: 'Too many attempts. Wait a moment and try again with a fresh code.', invalid: 'Enter an HTTPS address, or use the local tunnel.',
     reduced: 'Reduce transparency', follows: 'Following device settings', stale: 'Showing the last available readings.', metrics: 'System status', cpu: 'Processor', ram: 'Memory', gpu: 'Graphics',
-    unavailable: 'Unavailable', used: 'Used', of: 'of', done: 'Done', change: 'Change computer',
+    unavailable: 'No data', used: 'Used', of: 'of', done: 'Done', change: 'Change computer',
     forget: 'Unpair', confirm: 'Remove the pairing for this computer?', cancel: 'Cancel',
   },
 }
@@ -66,14 +66,20 @@ function DeviceIdentity({ title, model = '', subtitle }: { title: string; model?
 }
 
 function systemName(os: string): string {
-  return ({ darwin: 'macOS', windows: 'Windows', linux: 'Linux' } as Record<string, string>)[os.toLowerCase()] ?? os
+  const [system, arch] = os.toLowerCase().split('/')
+  const name = ({ darwin: 'macOS', windows: 'Windows', linux: 'Linux' } as Record<string, string>)[system]
+  if (!name) return os
+  const architecture = ({ amd64: 'x64', arm64: 'ARM64', '386': 'x86' } as Record<string, string>)[arch] ?? arch
+  return architecture ? name + ' · ' + architecture : name
 }
+
+const percentOptions: Intl.NumberFormatOptions = { style: 'percent', maximumFractionDigits: 1 }
 
 function SampleHistory({ history, language, onBack }: { history: HostSample[]; language: Language; onBack: () => void }) {
   const t = strings[language]
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
-  const fmtPercent = new Intl.NumberFormat(language, { style: 'percent' })
+  const fmtPercent = new Intl.NumberFormat(language, percentOptions)
   const clock = new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
   return <section aria-labelledby="sample-title" onKeyDown={e => { if (e.key === 'Escape') onBack() }}>
     <div className="section-heading"><h1 id="sample-title" ref={title} tabIndex={-1}>{t.history}</h1><button type="button" onClick={onBack}>{t.backLive}</button></div>
@@ -205,7 +211,7 @@ export function ComputerPanel() {
   }
 
   const number = new Intl.NumberFormat(language, { maximumFractionDigits: 1 })
-  const fmtPercent = new Intl.NumberFormat(language, { style: 'percent' })
+  const fmtPercent = new Intl.NumberFormat(language, percentOptions)
   const button = (label: string, action: () => void, primary = false) =>
     <button type="button" className={primary ? 'primary' : 'secondary'} onClick={action}>{label}</button>
 
@@ -260,7 +266,7 @@ export function ComputerPanel() {
                 {(['cpu', 'ram', 'gpu'] as const).map(metric => {
                   const value = metric === 'ram' ? sample.data.memory : sample.data[metric]
                   const detail = metric === 'ram' && sample.data.usedGB !== null && sample.data.totalGB !== null && sample.data.totalGB > 0
-                    ? [t.used, number.format(sample.data.usedGB), 'GB', t.of, number.format(sample.data.totalGB), 'GB'].join(' ') : null
+                    ? [t.used, number.format(sample.data.usedGB), 'GiB', t.of, number.format(sample.data.totalGB), 'GiB'].join(' ') : null
                   return <div key={metric} className="metric">
                     <dt><img src={'/lucide/' + ({ cpu: 'cpu', ram: 'memory-stick', gpu: 'gpu' }[metric]) + '.svg'} alt="" />{t[metric]}</dt>
                     <dd className={value === null ? 'missing' : ''}>{value !== null ? fmtPercent.format(value / 100) : t.unavailable}</dd>

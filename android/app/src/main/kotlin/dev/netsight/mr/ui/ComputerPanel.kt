@@ -120,13 +120,13 @@ fun ComputerPanel() {
         while (isActive) {
             try {
                 val latest = reader.read()
-                if (session != paired) return@LaunchedEffect
+                if (!isActive || session != paired) return@LaunchedEffect
                 history = history.withSample(HostSample(System.currentTimeMillis(), latest))
                 readError = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (session != paired) return@LaunchedEffect
+                if (!isActive || session != paired) return@LaunchedEffect
                 val message = errorMessage(e, pairing = false)
                 if (message == R.string.panel_error_expired) {
                     // This origin rejected its own saved token. A transient failure keeps the pairing intact.
@@ -322,11 +322,20 @@ fun ComputerPanel() {
     }
 }
 
-private fun displaySystem(os: String) = when (os.lowercase(Locale.ROOT)) {
-    "darwin" -> "macOS"
-    "windows" -> "Windows"
-    "linux" -> "Linux"
-    else -> os
+internal fun displaySystem(os: String): String {
+    val name = when (os.substringBefore('/').lowercase(Locale.ROOT)) {
+        "darwin" -> "macOS"
+        "windows" -> "Windows"
+        "linux" -> "Linux"
+        else -> return os
+    }
+    return when (val arch = os.substringAfter('/', "").lowercase(Locale.ROOT)) {
+        "" -> name
+        "amd64" -> "$name · x64"
+        "arm64" -> "$name · ARM64"
+        "386" -> "$name · x86"
+        else -> "$name · $arch"
+    }
 }
 
 @Composable
@@ -386,10 +395,13 @@ private fun Metrics(host: ComputerReadings, res: Resources, locale: Locale, onHi
 
 private data class HostMetric(val label: Int, val icon: Int, val value: Float?, val detail: String? = null)
 
+internal fun hostPercentFormatter(locale: Locale): NumberFormat =
+    NumberFormat.getPercentInstance(locale).apply { maximumFractionDigits = 1 }
+
 @Composable
 private fun SampleHistory(history: List<HostSample>, res: Resources, locale: Locale, onBack: () -> Unit) {
     val clock = remember(locale) { java.text.SimpleDateFormat("HH:mm:ss", locale) }
-    val percent = remember(locale) { NumberFormat.getPercentInstance(locale) }
+    val percent = remember(locale) { hostPercentFormatter(locale) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
         Title(res.getString(R.string.panel_history))
@@ -421,7 +433,7 @@ private fun SampleHistory(history: List<HostSample>, res: Resources, locale: Loc
                         val measured = value.measuredPercent()
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(measured?.let { percent.format(it / 100f) } ?: res.getString(R.string.panel_unavailable),
-                                color = if (measured == null) Secondary else Ink, fontSize = if (measured == null) 14.sp else 18.sp)
+                                color = if (measured == null) Secondary else Ink, fontSize = if (measured == null) 16.sp else 18.sp)
                             if (measured != null) {
                                 Canvas(Modifier.width(48.dp).height(3.dp)) {
                                     drawRect(Separator)
@@ -440,7 +452,7 @@ private fun SampleHistory(history: List<HostSample>, res: Resources, locale: Loc
 @Composable
 private fun Meter(metric: HostMetric, res: Resources, locale: Locale, modifier: Modifier) {
     val measured = metric.value.measuredPercent()
-    val formatter = remember(locale) { NumberFormat.getPercentInstance(locale) }
+    val formatter = remember(locale) { hostPercentFormatter(locale) }
     Column(modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Image(painterResource(metric.icon), contentDescription = null, modifier = Modifier.size(19.dp),

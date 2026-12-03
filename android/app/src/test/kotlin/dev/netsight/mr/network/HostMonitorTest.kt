@@ -1,5 +1,10 @@
 package dev.netsight.mr.network
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -22,6 +27,25 @@ class HostMonitorTest {
                 .message("fixture").body(body.toResponseBody("application/json".toMediaType())).build()
         }.build()
         return HostMonitor(client)
+    }
+
+    @Test fun cancelledReadDoesNotReportALateAuthorizationErrorToThePanel() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val observed = CompletableDeferred<Throwable?>()
+        val reader = monitor {
+            started.complete(Unit)
+            check(release.await(5, TimeUnit.SECONDS))
+            401 to "{}"
+        }.reader(session)
+        val first = launch {
+            observed.complete(runCatching { reader.read() }.exceptionOrNull())
+        }
+        started.await()
+        first.cancel()
+        release.countDown()
+        first.join()
+        assertTrue(observed.await() is CancellationException)
     }
 
     @Test fun storedOriginCannotContainCredentialsPathsOrInsecureRemoteAddresses() {
