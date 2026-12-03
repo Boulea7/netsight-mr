@@ -1,6 +1,7 @@
 package dev.netsight.mr.model
 
 import java.net.URLEncoder
+import java.util.Locale
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -314,6 +315,64 @@ data class DeviceNode(
         val encKind = URLEncoder.encode(deviceKind.wireKey, "UTF-8")
         val portPart = if (port > 0) "&port=$port" else ""
         return "gazedrop://beam?peer=$encPeer&host=$encHost&name=$encName&kind=$encKind$portPart"
+    }
+
+    /**
+     * Formats live hardware/telemetry metrics into concise human-readable HUD chips
+     * (e.g. "CPU 77% · RAM 54%") without ever exposing raw snake_case wire keys.
+     */
+    fun formatMetricSubline(): String {
+        val parts = mutableListOf<String>()
+
+        fun numericOf(vararg keys: String): Float? {
+            for (k in keys) {
+                val raw = metrics[k]?.trim()?.removeSuffix("%")?.removeSuffix("°C")?.removeSuffix("ms")
+                val parsed = raw?.toFloatOrNull()
+                if (parsed != null && parsed.isFinite()) return parsed
+            }
+            return null
+        }
+
+        numericOf("cpu_percent", "cpu_pct", "cpu")?.let {
+            parts.add("CPU ${it.toInt().coerceIn(0, 100)}%")
+        }
+        numericOf("gpu_percent", "gpu_pct", "gpu")?.let {
+            parts.add("GPU ${it.toInt().coerceIn(0, 100)}%")
+        }
+        val ramPct = numericOf("ram_percent", "mem_percent", "memory_percent")
+        if (ramPct != null) {
+            parts.add("RAM ${ramPct.toInt().coerceIn(0, 100)}%")
+        } else {
+            numericOf("ram_used_gb")?.let {
+                parts.add("RAM ${"%.1f".format(Locale.US, it)}GB")
+            }
+        }
+        numericOf("thermal_c", "temp_c", "temperature")?.let {
+            parts.add("${it.toInt()}°C")
+        }
+        numericOf("battery_percent", "battery")?.let {
+            parts.add("BAT ${it.toInt().coerceIn(0, 100)}%")
+        }
+        numericOf("volume_percent", "volume")?.let {
+            parts.add("VOL ${it.toInt().coerceIn(0, 100)}%")
+        }
+        numericOf("brightness")?.let {
+            parts.add("BRI ${it.toInt().coerceIn(0, 100)}%")
+        }
+        numericOf("latency_ms")?.let {
+            parts.add("${it.toInt().coerceAtLeast(1)}ms")
+        }
+
+        if (parts.isNotEmpty()) {
+            return parts.take(2).joinToString(" · ")
+        }
+
+        val proto = protocol.uppercase(Locale.US).takeIf { it.isNotBlank() }
+        val detail = metrics["agents"]?.takeIf { it.isNotBlank() }
+            ?: effectiveHost.takeIf { it.isNotBlank() }
+            ?: model.takeIf { it.isNotBlank() }
+            ?: vendor.takeIf { it.isNotBlank() }
+        return listOfNotNull(proto, detail).joinToString(" · ")
     }
 }
 

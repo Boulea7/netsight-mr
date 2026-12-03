@@ -184,4 +184,43 @@ class HoldToBreachAndSpatialTest {
             assertTrue("Expected non-zero energy for $cue", pcm.any { it != 0.toShort() })
         }
     }
+
+    @Test
+    fun deviceMetricSublineFormatsTelemetryCleanlyWithoutRawSnakeCaseKeys() {
+        val host = DeviceNode(
+            id = "local-host",
+            name = "StudioMac",
+            kind = "workstation",
+            protocol = "macos",
+            metrics = mapOf(
+                "cpu_percent" to "77.4",
+                "gpu_available" to "false",
+                "ram_percent" to "54.2",
+                "thermal_c" to "49.1",
+            ),
+        )
+        val formatted = host.formatMetricSubline()
+        assertEquals("CPU 77% · RAM 54%", formatted)
+        assertFalse(formatted.contains("cpu_percent"))
+        assertFalse(formatted.contains("gpu_"))
+
+        val withGpu = host.copy(
+            metrics = mapOf(
+                "cpu_percent" to "42.0",
+                "gpu_percent" to "18.8",
+                "ram_percent" to "60.0",
+            ),
+        )
+        assertEquals("CPU 42% · GPU 18%", withGpu.formatMetricSubline())
+
+        val airplay = DeviceNode(
+            id = "tv-living",
+            name = "Living Room TV",
+            kind = "display",
+            protocol = "airplay",
+            ip = "192.0.2.88",
+            metrics = mapOf("ip" to "192.0.2.88", "port" to "7000"),
+        )
+        assertEquals("AIRPLAY · 192.0.2.88", airplay.formatMetricSubline())
+    }
 }

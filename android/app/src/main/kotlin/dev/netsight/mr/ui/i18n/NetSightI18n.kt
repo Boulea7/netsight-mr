@@ -4,6 +4,7 @@ import dev.netsight.mr.model.AppLanguage
 import dev.netsight.mr.model.BridgeLinkState
 import dev.netsight.mr.model.OnboardingStage
 import dev.netsight.mr.model.OnboardingStatus
+import dev.netsight.mr.model.OpticsState
 import dev.netsight.mr.model.ProtocolHubKind
 import java.util.Locale
 
@@ -123,6 +124,15 @@ data class NetSightCopy(
         OnboardingStage.STAGE_1_BRIDGE -> stage1Label
         OnboardingStage.STAGE_2_PROTOCOLS -> stage2Label
         OnboardingStage.STAGE_3_PIN_REALITY -> stage3Label
+    }
+
+    fun opticsStateLabel(state: OpticsState): String = when (state) {
+        OpticsState.SCANNING -> if (lang == AppLanguage.ZH_CN) "扫描中" else "SCANNING"
+        OpticsState.ACQUIRING -> if (lang == AppLanguage.ZH_CN) "凝视锁定中" else "ACQUIRING"
+        OpticsState.LOCKED -> if (lang == AppLanguage.ZH_CN) "目标已锁定" else "LOCKED"
+        OpticsState.DECK_OPEN -> if (lang == AppLanguage.ZH_CN) "破译就绪" else "BREACH DECK"
+        OpticsState.EXECUTING -> if (lang == AppLanguage.ZH_CN) "指令执行中" else "EXECUTING"
+        OpticsState.COOLDOWN -> if (lang == AppLanguage.ZH_CN) "冷却中" else "COOLDOWN"
     }
 
     fun hubTitle(kind: ProtocolHubKind): String = when (kind) {

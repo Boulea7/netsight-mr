@@ -1,6 +1,7 @@
 package dev.netsight.mr.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -10,8 +11,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,7 +23,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -47,20 +48,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
@@ -76,7 +77,6 @@ import dev.netsight.mr.NETSIGHT_MR_STAGE_ID
 import dev.netsight.mr.VIDEO_STREAM_WINDOW_ID
 import dev.netsight.mr.graphics.HoldToBreachRing
 import dev.netsight.mr.graphics.KiroshiRadarBackdrop
-import dev.netsight.mr.graphics.OpticsOverlayLayer
 import dev.netsight.mr.model.AppLanguage
 import dev.netsight.mr.model.DeviceNode
 import dev.netsight.mr.model.NavSection
@@ -93,7 +93,6 @@ import dev.netsight.mr.ui.i18n.NetSightI18n
 import dev.netsight.mr.ui.theme.NetSightPalette
 import dev.netsight.mr.ui.theme.SpatialTokens
 import dev.netsight.mr.ui.theme.paletteFor
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @Composable
@@ -430,8 +429,8 @@ private fun OpticsWorkbenchView(
         modifier = Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap),
     ) {
-        // Left/Center: Live Kiroshi Optics Viewport + AGSL Reticle + Glowing Bézier Tether + Hardware Video Card
-        BoxWithConstraints(
+        // Left/Center: Live Kiroshi Radar Backdrop + Non-Overlapping 2-Column Scrollable Tactical Grid + Docked Live Feed
+        Box(
             modifier = Modifier
                 .weight(1.42f)
                 .fillMaxHeight()
@@ -439,13 +438,6 @@ private fun OpticsWorkbenchView(
                 .background(palette.viewportBg)
                 .border(BorderStroke(1.2.dp, palette.glassBorder), RoundedCornerShape(SpatialTokens.OuterRadius)),
         ) {
-            val density = LocalDensity.current
-            val viewportW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-            val viewportH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-            val marginPx = with(density) { 16.dp.roundToPx() }
-            val topSafePx = with(density) { 68.dp.roundToPx() }
-            val bottomSafePx = with(density) { 18.dp.roundToPx() }
-
             KiroshiRadarBackdrop(
                 timeSec = timeSec,
                 gridColor = palette.viewportGrid,
@@ -455,205 +447,206 @@ private fun OpticsWorkbenchView(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            val focusedAnchor = anchors.firstOrNull { it.deviceId == state.focusedDeviceId }
             val lockedDevice = state.lockedDevice
-            val targetNorm = focusedAnchor?.let { Offset(it.viewportX, it.viewportY) }
+            val dwellLabel = if (state.authenticLongGazeDwell) "2.0s" else "0.42s"
 
-            val feedNorm = focusedAnchor?.let { anchor ->
-                val feedX = if (anchor.viewportX < 0.5f) {
-                    (anchor.viewportX + 0.34f).coerceAtMost(0.75f)
-                } else {
-                    (anchor.viewportX - 0.34f).coerceAtLeast(0.25f)
-                }
-                val feedY = anchor.viewportY.coerceIn(0.28f, 0.68f)
-                Offset(feedX, feedY)
-            }
-
-            // Custom AGSL RuntimeShader Reticle + Glowing Bézier Data Tether
-            OpticsOverlayLayer(
-                timeSec = timeSec,
-                targetNormalized = targetNorm,
-                feedAnchorNormalized = if (lockedDevice != null) feedNorm else null,
-                lockProgress = state.optics.acquireProgress,
-                tetherIntensity = if (lockedDevice != null) 1f else state.optics.lockStrength * 0.45f,
-                primaryColor = palette.primaryAccent,
-                accentColor = palette.secondaryAccent,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            if (state.devices.isEmpty()) {
-                // Honest Kiroshi empty-radar guidance (zero fake demo devices!)
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .fillMaxWidth(0.76f)
-                        .clip(RoundedCornerShape(SpatialTokens.OuterRadius))
-                        .background(palette.glassCardElevated)
-                        .border(BorderStroke(1.4.dp, palette.primaryAccent.copy(alpha = 0.7f)), RoundedCornerShape(SpatialTokens.OuterRadius))
-                        .padding(22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Single-line top tactical status bar
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = copy.noLanDevicesYet,
-                        color = palette.primaryAccent,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Text(
-                        text = copy.noLanDevicesHint,
-                        color = palette.textSecondary,
-                        fontSize = SpatialTokens.BodyText,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap)) {
-                        SpatialPillButton(
-                            label = copy.rescanLan,
-                            accent = palette.secondaryAccent,
-                            filled = false,
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        StatusBadge(
+                            text = copy.opticsStateLabel(state.optics.state),
+                            accent = if (state.optics.state == OpticsState.LOCKED || state.optics.state == OpticsState.DECK_OPEN) {
+                                palette.secondaryAccent
+                            } else {
+                                palette.primaryAccent
+                            },
                             palette = palette,
-                            onClick = onRescanLan,
                         )
-                        SpatialPillButton(
-                            label = copy.deckOpenWizardCta,
-                            accent = palette.primaryAccent,
-                            filled = true,
-                            palette = palette,
-                            onClick = { onOpenWizardStage(OnboardingStage.STAGE_1_BRIDGE) },
+                        Text(
+                            text = state.statusBanner,
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-            } else {
-                // Real Discovered Spatial Device Nodes (px-accurate placement via LocalDensity!)
-                val chipW = 216.dp
-                val chipH = 98.dp
-                val chipWPx = with(density) { chipW.roundToPx() }
-                val chipHPx = with(density) { chipH.roundToPx() }
-                val maxChipX = (viewportW.roundToInt() - chipWPx - marginPx).coerceAtLeast(marginPx)
-                val maxChipY = (viewportH.roundToInt() - chipHPx - bottomSafePx).coerceAtLeast(topSafePx)
-                val dwellLabel = if (state.authenticLongGazeDwell) "2.0s" else "0.42s"
 
-                state.devices.take(8).forEach { device ->
-                    val anchor = anchors.firstOrNull { it.deviceId == device.id } ?: return@forEach
-                    val isLocked = state.optics.lockedDeviceId == device.id
-                    val isAcquiring = state.optics.candidateDeviceId == device.id && !isLocked
-                    val offsetX = (anchor.viewportX * viewportW).roundToInt() - (chipWPx / 2)
-                    val offsetY = (anchor.viewportY * viewportH).roundToInt() - (chipHPx / 2)
+                    Spacer(modifier = Modifier.width(8.dp))
 
-                    SpatialDeviceNodeChip(
-                        device = device,
-                        anchor = anchor,
-                        isLocked = isLocked,
-                        isAcquiring = isAcquiring,
-                        acquireProgress = if (isAcquiring) state.optics.acquireProgress else if (isLocked) 1f else 0f,
-                        dwellLabel = dwellLabel,
-                        language = state.language,
+                    val hostSummary = if (state.host.hasLiveTelemetry) {
+                        buildString {
+                            append("CPU ${state.host.cpuPercent.toInt()}%")
+                            state.host.thermalC?.let { append(" · ${it.toInt()}°C") }
+                        }
+                    } else {
+                        copy.hostTelemetryWaiting
+                    }
+                    StatusBadge(
+                        text = hostSummary,
+                        accent = if (state.host.hasLiveTelemetry) palette.successAccent else palette.primaryAccent,
                         palette = palette,
-                        copy = copy,
+                    )
+                }
+
+                if (state.devices.isEmpty()) {
+                    // Honest Kiroshi empty-radar guidance (zero fake demo devices!)
+                    Box(
                         modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    x = offsetX.coerceIn(marginPx, maxChipX),
-                                    y = offsetY.coerceIn(topSafePx, maxChipY),
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth(0.84f)
+                                .clip(RoundedCornerShape(SpatialTokens.OuterRadius))
+                                .background(palette.glassCardElevated)
+                                .border(BorderStroke(1.4.dp, palette.primaryAccent.copy(alpha = 0.7f)), RoundedCornerShape(SpatialTokens.OuterRadius))
+                                .padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = copy.noLanDevicesYet,
+                                color = palette.primaryAccent,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text(
+                                text = copy.noLanDevicesHint,
+                                color = palette.textSecondary,
+                                fontSize = SpatialTokens.BodyText,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.MinGap)) {
+                                SpatialPillButton(
+                                    label = copy.rescanLan,
+                                    accent = palette.secondaryAccent,
+                                    filled = false,
+                                    palette = palette,
+                                    onClick = onRescanLan,
+                                )
+                                SpatialPillButton(
+                                    label = copy.deckOpenWizardCta,
+                                    accent = palette.primaryAccent,
+                                    filled = true,
+                                    palette = palette,
+                                    onClick = { onOpenWizardStage(OnboardingStage.STAGE_1_BRIDGE) },
                                 )
                             }
-                            .width(chipW)
-                            .heightIn(min = SpatialTokens.MinHitTarget)
-                            .pointerInput(device.id) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        when (event.type) {
-                                            PointerEventType.Enter -> onHover(device.id)
-                                            PointerEventType.Exit -> onHover(null)
-                                        }
-                                    }
+                        }
+                    }
+                } else {
+                    // Docked Live Hardware Video / Optical Diagnostic Card (zero overlap with target grid)
+                    AnimatedVisibility(
+                        visible = lockedDevice != null,
+                        enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                            expandVertically(spring(stiffness = Spring.StiffnessMediumLow)),
+                        exit = fadeOut(tween(140)) + shrinkVertically(tween(160)),
+                    ) {
+                        if (lockedDevice != null) {
+                            FloatingLiveFeedCard(
+                                device = lockedDevice,
+                                state = state,
+                                authToken = authToken,
+                                timeSec = timeSec,
+                                palette = palette,
+                                copy = copy,
+                                onDetach = onDetachStreamWindow,
+                                onOpenProtocolHub = { onOpenWizardStage(OnboardingStage.STAGE_2_PROTOCOLS) },
+                                onRequestMjpegFallback = onRequestMjpegFallback,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(198.dp),
+                            )
+                        }
+                    }
+
+                    // Non-overlapping 2-column scrollable Kiroshi Tactical Grid (supports 1..32+ real LAN devices)
+                    val orderedDevices = state.devices.sortedBy {
+                        when (it.onboardingStatus) {
+                            OnboardingStatus.LIVE_READY -> 0
+                            OnboardingStatus.CONFIGURED -> 1
+                            OnboardingStatus.PAIRING_REQUIRED -> 2
+                        }
+                    }
+                    val anchorByDeviceId = anchors.associateBy { it.deviceId }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        orderedDevices.chunked(2).forEach { rowDevices ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                rowDevices.forEach { device ->
+                                    val anchor = anchorByDeviceId[device.id] ?: SpatialDeviceAnchor(
+                                        deviceId = device.id,
+                                        kind = device.deviceKind,
+                                        label = device.name,
+                                        viewportX = 0.5f,
+                                        viewportY = 0.5f,
+                                        worldX = 0f,
+                                        worldY = 1.25f,
+                                        worldZ = -1.65f,
+                                    )
+                                    val isLocked = state.optics.lockedDeviceId == device.id
+                                    val isAcquiring = state.optics.candidateDeviceId == device.id && !isLocked
+
+                                    SpatialDeviceNodeChip(
+                                        device = device,
+                                        anchor = anchor,
+                                        isLocked = isLocked,
+                                        isAcquiring = isAcquiring,
+                                        acquireProgress = if (isAcquiring) state.optics.acquireProgress else if (isLocked) 1f else 0f,
+                                        dwellLabel = dwellLabel,
+                                        language = state.language,
+                                        palette = palette,
+                                        copy = copy,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 96.dp)
+                                            .pointerInput(device.id) {
+                                                awaitPointerEventScope {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent()
+                                                        when (event.type) {
+                                                            PointerEventType.Enter -> onHover(device.id)
+                                                            PointerEventType.Exit -> onHover(null)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .clickable(role = Role.Button) { onSelectDevice(device.id) },
+                                    )
+                                }
+                                if (rowDevices.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
-                            .clickable(role = Role.Button) { onSelectDevice(device.id) },
-                    )
-                }
-
-                // Floating Hardware-Decoded Live Feed Card tethered via Bézier Data Line (px-accurate!)
-                if (lockedDevice != null && feedNorm != null) {
-                    val cardW = 304.dp
-                    val cardH = 224.dp
-                    val cardWPx = with(density) { cardW.roundToPx() }
-                    val cardHPx = with(density) { cardH.roundToPx() }
-                    val maxFeedX = (viewportW.roundToInt() - cardWPx - marginPx).coerceAtLeast(marginPx)
-                    val maxFeedY = (viewportH.roundToInt() - cardHPx - bottomSafePx).coerceAtLeast(topSafePx)
-                    val feedX = (feedNorm.x * viewportW).roundToInt() - (cardWPx / 2)
-                    val feedY = (feedNorm.y * viewportH).roundToInt() - (cardHPx / 2)
-
-                    FloatingLiveFeedCard(
-                        device = lockedDevice,
-                        state = state,
-                        authToken = authToken,
-                        timeSec = timeSec,
-                        palette = palette,
-                        copy = copy,
-                        onDetach = onDetachStreamWindow,
-                        onOpenProtocolHub = { onOpenWizardStage(OnboardingStage.STAGE_2_PROTOCOLS) },
-                        onRequestMjpegFallback = onRequestMjpegFallback,
-                        modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    x = feedX.coerceIn(marginPx, maxFeedX),
-                                    y = feedY.coerceIn(topSafePx, maxFeedY),
-                                )
-                            }
-                            .width(cardW)
-                            .height(cardH),
-                    )
-                }
-            }
-
-            // Single-line top tactical status bar
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    StatusBadge(
-                        text = state.optics.state.name,
-                        accent = if (state.optics.state == OpticsState.LOCKED || state.optics.state == OpticsState.DECK_OPEN) {
-                            palette.secondaryAccent
-                        } else {
-                            palette.primaryAccent
-                        },
-                        palette = palette,
-                    )
-                    Text(
-                        text = state.statusBanner,
-                        color = palette.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                val hostSummary = if (state.host.hasLiveTelemetry) {
-                    buildString {
-                        append("CPU ${state.host.cpuPercent.toInt()}%")
-                        state.host.thermalC?.let { append(" · ${it.toInt()}°C") }
+                        }
                     }
-                } else {
-                    copy.hostTelemetryWaiting
                 }
-                StatusBadge(
-                    text = hostSummary,
-                    accent = if (state.host.hasLiveTelemetry) palette.successAccent else palette.primaryAccent,
-                    palette = palette,
-                )
             }
         }
 
@@ -707,13 +700,33 @@ private fun SpatialDeviceNodeChip(
     }
     val bgCol = if (isLocked || isAcquiring) palette.glassCardElevated else palette.glassCardBg
 
+    val reticleColor = if (isLocked) palette.secondaryAccent else palette.primaryAccent
     Row(
         modifier = modifier
             .scale(scale)
             .clip(RoundedCornerShape(SpatialTokens.InnerRadius))
-            .background(bgCol)
+            .background(bgCol.copy(alpha = if (isLocked || isAcquiring) 0.94f else 0.86f))
             .border(BorderStroke(if (isLocked) 2.dp else 1.2.dp, borderCol), RoundedCornerShape(SpatialTokens.InnerRadius))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .drawWithContent {
+                drawContent()
+                if (isLocked || isAcquiring) {
+                    val arm = 14.dp.toPx()
+                    val stroke = 2.6.dp.toPx()
+                    val inset = 4.dp.toPx()
+                    val w = size.width
+                    val h = size.height
+                    // Crisp 4-corner Kiroshi reticle lock brackets
+                    drawLine(reticleColor, Offset(inset, inset), Offset(inset + arm, inset), stroke, StrokeCap.Round)
+                    drawLine(reticleColor, Offset(inset, inset), Offset(inset, inset + arm), stroke, StrokeCap.Round)
+                    drawLine(reticleColor, Offset(w - inset - arm, inset), Offset(w - inset, inset), stroke, StrokeCap.Round)
+                    drawLine(reticleColor, Offset(w - inset, inset), Offset(w - inset, inset + arm), stroke, StrokeCap.Round)
+                    drawLine(reticleColor, Offset(inset, h - inset), Offset(inset + arm, h - inset), stroke, StrokeCap.Round)
+                    drawLine(reticleColor, Offset(inset, h - inset - arm), Offset(inset, h - inset), stroke, StrokeCap.Round)
+                    drawLine(reticleColor, Offset(w - inset - arm, h - inset), Offset(w - inset, h - inset), stroke, StrokeCap.Round)
+                    drawLine(reticleColor, Offset(w - inset, h - inset - arm), Offset(w - inset, h - inset), stroke, StrokeCap.Round)
+                }
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -735,7 +748,7 @@ private fun SpatialDeviceNodeChip(
                     modifier = Modifier.fillMaxSize(),
                 )
                 Text(
-                    text = if (isLocked) "OK" else "${(acquireProgress * 100).toInt()}%",
+                    text = if (isLocked) "✓" else "${(acquireProgress * 100).toInt()}%",
                     color = if (isLocked) palette.secondaryAccent else palette.primaryAccent,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
@@ -761,7 +774,11 @@ private fun SpatialDeviceNodeChip(
                     fontFamily = FontFamily.Monospace,
                 )
                 Text(
-                    text = if (anchor.pinnedByUser) "3D PIN" else copy.onboardingStatusLabel(device.onboardingStatus),
+                    text = if (anchor.pinnedByUser) {
+                        if (language == AppLanguage.ZH_CN) "3D 锚点" else "3D PIN"
+                    } else {
+                        copy.onboardingStatusLabel(device.onboardingStatus)
+                    },
                     color = if (anchor.pinnedByUser) palette.successAccent else statusColor,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -785,19 +802,12 @@ private fun SpatialDeviceNodeChip(
                 }
 
                 isLocked -> if (language == AppLanguage.ZH_CN) {
-                    "已锁定 · 数据缆线已连接"
+                    "已锁定 · 展开实时画面与指令"
                 } else {
-                    "LOCKED · TETHER ACTIVE"
+                    "LOCKED · LIVE FEED & DECK ACTIVE"
                 }
 
-                else -> device.metrics.entries.take(2)
-                    .joinToString(" · ") { "${it.key} ${it.value}" }
-                    .ifBlank {
-                        listOfNotNull(
-                            device.protocol.uppercase().takeIf { it.isNotBlank() },
-                            device.effectiveHost.takeIf { it.isNotBlank() },
-                        ).joinToString(" · ")
-                    }
+                else -> device.formatMetricSubline()
             }
             Text(
                 text = subline,
@@ -838,7 +848,7 @@ private fun FloatingLiveFeedCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "LIVE · ${device.name}",
+                text = if (state.language == AppLanguage.ZH_CN) "实时 · ${device.name}" else "LIVE · ${device.name}",
                 color = palette.secondaryAccent,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
