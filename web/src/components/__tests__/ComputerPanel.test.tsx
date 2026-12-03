@@ -1,0 +1,99 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ComputerPanel } from '../../ComputerPanel'
+import {
+  computerOrigin, DEFAULT_BRIDGE_URL, HostHttpError, pairComputer,
+  parseComputerReadings, readComputer, restoreHostSession,
+} from '../../bridge/host'
+import { saveStoredBridgeSession, STORAGE_BRIDGE_TOKEN_KEY } from '../../bridge/client'
+
+const origin = 'https://my-computer.example'
+const session = { baseUrl: origin, token: 'fixture-session' }
+const payload = { host: { hostname: 'Fixture computer', cpu_percent: 0, ram_percent: 64 } }
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+
+beforeEach(() => {
+  localStorage.clear()
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+describe('paired computer', () => {
+  it('first launch makes no network request; manual pairing validates the address before sending a code', async () => {
+    const fetcher = vi.fn()
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '使用配对码' }))
+    fireEvent.change(screen.getByLabelText('伴侣地址'), { target: { value: 'http://untrusted.example' } })
+    fireEvent.change(screen.getByLabelText('六位配对码'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: '配对并连接' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('HTTPS')
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('restores the v0.2 saved origin, reads a real zero, and treats absent GPU as unavailable', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    const fetcher = vi.fn(async (url: string) =>
+      url.endsWith('/host') ? json({}, 404) : json(payload))
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    expect(await screen.findByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+    expect(screen.getByText('0%')).toBeVisible()
+    expect(screen.getByText('暂无读数')).toBeVisible()
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([origin + '/api/v1/host', origin + '/api/v1/devices'])
+    fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '更换电脑' }))
+    expect(screen.getByLabelText('伴侣地址')).toHaveValue(origin)
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    fireEvent.click(screen.getByRole('button', { name: '完成' }))
+    expect(screen.getByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+  })
+
+  it('keeps saved pairing on network failure, reconnects, and clears a session only after authorization rejection', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    const fetcher = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce(json(payload))
+    vi.stubGlobal('fetch', fetcher)
+    const ui = render(<ComputerPanel />)
+    expect(await screen.findByRole('button', { name: '重试' })).toBeVisible()
+    expect(restoreHostSession()).toEqual(session)
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+    ui.unmount()
+    fetcher.mockResolvedValueOnce(json({}, 401))
+    render(<ComputerPanel />)
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('配对已失效'))
+    expect(restoreHostSession()).toBeNull()
+    expect(screen.getByLabelText('伴侣地址')).toHaveValue(origin)
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(Array(3).fill(origin + '/api/v1/host'))
+  })
+
+  it('uses only the supplied origin and authenticated, nonredirecting requests; never downgrades on a denied grant', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(json({ token: 'fixture-session' })).mockResolvedValueOnce(json({}, 403))
+    vi.stubGlobal('fetch', fetcher)
+    expect(await pairComputer(origin, '123456')).toEqual(session)
+    const [pairUrl, pair] = fetcher.mock.calls[0]
+    expect(pairUrl).toBe(origin + '/api/v1/pair/claim')
+    expect(JSON.parse(pair.body)).toMatchObject({ host_only: true, code: '123456' })
+    await expect(readComputer(session, false)).rejects.toEqual(new HostHttpError(403))
+    const [readUrl, options] = fetcher.mock.calls[1]
+    expect(readUrl).toBe(origin + '/api/v1/host')
+    expect(options).toMatchObject({ redirect: 'error', credentials: 'omit', headers: { Authorization: 'Bearer fixture-session' } })
+    await expect(pairComputer(origin, null)).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects ambiguous addresses and incomplete storage, and distinguishes zero from unsupported sensors', () => {
+    localStorage.setItem(STORAGE_BRIDGE_TOKEN_KEY, 'orphan-fixture')
+    expect(restoreHostSession()).toBeNull()
+    expect(computerOrigin(DEFAULT_BRIDGE_URL)).toBe(DEFAULT_BRIDGE_URL)
+    expect(computerOrigin('my-computer.example')).toBe(origin)
+    for (const value of ['http://my-computer.example', origin + '/other', origin + '?token=x', 'https://user@my-computer.example']) {
+      expect(computerOrigin(value)).toBeNull()
+    }
+    expect(parseComputerReadings({ host: { cpu_percent: 0, gpu_available: false, gpu_percent: 90 } }))
+      .toMatchObject({ cpu: 0, memory: null, gpu: null })
+    expect(() => parseComputerReadings({ devices: [] })).toThrow()
+  })
+})

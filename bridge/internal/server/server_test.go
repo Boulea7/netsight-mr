@@ -472,3 +472,66 @@ func postJSON(t *testing.T, url, bearer string, body any) *http.Response {
 	}
 	return resp
 }
+
+func TestPairedHostPanelScopeAndResponse(t *testing.T) {
+	h := newTestHarness(t)
+	for _, method := range []string{"claim", "auto"} {
+		t.Run(method, func(t *testing.T) {
+			code, _ := h.pairMgr.CurrentCode()
+			paired := postJSON(t, h.ts.URL+"/api/v1/pair/"+method, "", map[string]any{"host_only": true, "code": code})
+			defer paired.Body.Close()
+			var claim struct {
+				Token  string
+				Scopes []string
+			}
+			if paired.StatusCode != 200 || json.NewDecoder(paired.Body).Decode(&claim) != nil ||
+				len(claim.Scopes) != 1 || claim.Scopes[0] != pairing.HostReadScope {
+				t.Fatal("host panel requires a host-only session")
+			}
+
+			request := func(path string, expect int) *http.Response {
+				req, err := http.NewRequest("GET", h.ts.URL+path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+claim.Token)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { resp.Body.Close() })
+				if resp.StatusCode != expect {
+					t.Fatalf("%s returned %d", path, resp.StatusCode)
+				}
+				return resp
+			}
+
+			got := map[string]map[string]any{}
+			if err := json.NewDecoder(request("/api/v1/host", 200).Body).Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got["host"]["cpu_percent"] == nil {
+				t.Fatal("invalid host panel payload")
+			}
+			for _, field := range []string{"active_app", "active_track", "displays"} {
+				if _, ok := got["host"][field]; ok {
+					t.Fatalf("host panel disclosed %s", field)
+				}
+			}
+			request("/api/v1/devices", 403)
+		})
+	}
+}
+
+func TestLocalPairOrigin(t *testing.T) {
+	for _, origin := range []string{"", "http://localhost:5173", "http://127.0.0.1:9477", "https://[::1]"} {
+		if !localPairOrigin(origin) {
+			t.Fatalf("valid local UI origin rejected: %q", origin)
+		}
+	}
+	for _, origin := range []string{"null", "https://example.org", "https://localhost.example.org", "http://someone@localhost"} {
+		if localPairOrigin(origin) {
+			t.Fatalf("unexpected UI origin accepted: %q", origin)
+		}
+	}
+}

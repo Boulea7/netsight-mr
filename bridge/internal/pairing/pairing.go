@@ -25,6 +25,8 @@ var (
 	ErrRateLimited = errors.New("too many failed pairing attempts")
 )
 
+const HostReadScope = "host:read"
+
 // DefaultScopes lists the scopes granted to paired NetSight MR clients.
 var DefaultScopes = []string{
 	"telemetry:read",
@@ -178,6 +180,11 @@ func (m *Manager) RotateCode() (string, time.Time, error) {
 
 // Claim verifies a 6-digit pairing code and returns a newly minted scoped Bearer session.
 func (m *Manager) Claim(code, clientName, platform string) (*Session, error) {
+	return m.ClaimForPanel(code, clientName, platform, false)
+}
+
+// ClaimForPanel can restrict the new session to the paired host's system readings.
+func (m *Manager) ClaimForPanel(code, clientName, platform string, hostOnly bool) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -195,18 +202,18 @@ func (m *Manager) Claim(code, clientName, platform string) (*Session, error) {
 		m.failedAttempts = append(m.failedAttempts, now)
 		return nil, ErrInvalidCode
 	}
-	return m.mintSessionLocked(now, clientName, platform)
+	return m.mintSessionLocked(now, clientName, platform, hostOnly)
 }
 
 // AutoClaimLoopback issues a scoped Bearer session strictly for loopback-verified callers
 // (e.g. PICO Space Pro over `adb reverse tcp:9477 tcp:9477` or local Web UI on 127.0.0.1).
-func (m *Manager) AutoClaimLoopback(clientName, platform string) (*Session, error) {
+func (m *Manager) AutoClaimLoopback(clientName, platform string, hostOnly bool) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.mintSessionLocked(m.now(), clientName, platform)
+	return m.mintSessionLocked(m.now(), clientName, platform, hostOnly)
 }
 
-func (m *Manager) mintSessionLocked(now time.Time, clientName, platform string) (*Session, error) {
+func (m *Manager) mintSessionLocked(now time.Time, clientName, platform string, hostOnly bool) (*Session, error) {
 	tok, err := randomToken("nsb_", 32)
 	if err != nil {
 		return nil, err
@@ -221,8 +228,10 @@ func (m *Manager) mintSessionLocked(now time.Time, clientName, platform string) 
 	if strings.TrimSpace(platform) == "" {
 		platform = "unknown"
 	}
-	scopes := make([]string, len(DefaultScopes))
-	copy(scopes, DefaultScopes)
+	scopes := append([]string(nil), DefaultScopes...)
+	if hostOnly {
+		scopes = []string{HostReadScope}
+	}
 
 	sess := &Session{
 		ID:         sessID,

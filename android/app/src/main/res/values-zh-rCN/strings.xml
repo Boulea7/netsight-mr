@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NetSight MR 智视扫描</string>
+    <string name="app_name">NetSight MR</string>
     <string name="nav_optics">义眼扫描</string>
     <string name="nav_wizard">联机引导</string>
     <string name="nav_anchors">空间锚点</string>

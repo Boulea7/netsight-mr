@@ -50,6 +50,12 @@ Issued session scopes:
 
 Active sessions persist across bridge restarts in `~/.config/netsight-bridge/sessions.json` (`0600`, default TTL `604800s` / 7 days).
 
+### Paired computer panel
+
+The PICO and WebSpatial system status panels send `"host_only": true` when pairing. Updated companions issue a `host:read` session. `GET /api/v1/host` returns the paired computer's name, model, OS and CPU, memory and GPU readings. Sensors can be unavailable. A host-only session cannot enumerate other devices, configure a hub or execute an action. Prior paired sessions with `telemetry:read` may also read this endpoint.
+
+When a v0.2 companion returns HTTP 404 for the host endpoint, the panel reads only the host object from its existing authenticated devices response. Other errors stay on the same origin. An interrupted connection retains the pairing; a rejected session requires pairing again. Local browser auto-pair requires a loopback origin.
+
 ### `GET /api/v1/health` (Public)
 
 Reports bridge availability, truthful device readiness counts, and whether loopback 1-tap auto-pair is permitted for this caller. Never exposes pairing codes or secrets.

@@ -1,25 +1,10 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Local LAN netdeck-bridge telemetry WebSocket, REST actions, MJPEG live feeds, and mDNS discovery -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
-    <!-- PICO OS 6 / Space Pro runtime-granted spatial & natural-input perception permissions -->
-    <uses-permission android:name="com.picovr.permission.SPATIAL_DATA"/>
-    <uses-permission android:name="com.picovr.permission.EYE_TRACKING"/>
-    <uses-permission android:name="com.picovr.permission.HAND_TRACKING"/>
-    <!-- Declare 6DoF headtracking capability (optional so the APK runs across Space Pro & standard Android 12+ emulators) -->
     <uses-feature
         android:name="android.hardware.vr.headtracking"
         android:required="false"
         android:version="1" />
-    <!-- Allow resolving GazeDrop XR deep links (`gazedrop://beam?...`) on Android 11+ -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="gazedrop" />
-        </intent>
-    </queries>
     <application
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
@@ -29,11 +14,9 @@
         android:name=".platform.SpatialApplication"
         android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_spatial_launcher"
-        android:supportsRtl="true">
-        <!-- Mandatory on PICO Spatial SDK 6.3.4+ when enabling Full Space Stage, WorldAnchor, and Tracking providers -->
-        <meta-data
-            android:name="pico.spatial.use_experimental_api"
-            android:value="1" />
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <meta-data android:name="pico.spatial.use_experimental_api" android:value="1" />
         <activity
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboardHidden|navigation|keyboard"
             android:exported="true"
@@ -46,13 +29,13 @@
             <meta-data
                 android:name="pico.spatial.windowcontainer.id"
                 android:value="NetSightOpticsDeck" />
-            <!-- 1 = Form.Planar (Shared Space HUD entry with 1-tap Full Space Stage MR promotion) -->
+            <!-- Shared-space planar window with PICO system input and material. -->
             <meta-data
                 android:name="pico.spatial.windowcontainer.style"
                 android:value="1" />
             <meta-data
                 android:name="pico.spatial.windowcontainer.defaultsize"
-                android:value="1280x760" />
+                android:value="940x620" />
             <meta-data
                 android:name="pico.spatial.windowcontainer.defaultsize.unit"
                 android:value="dp" />

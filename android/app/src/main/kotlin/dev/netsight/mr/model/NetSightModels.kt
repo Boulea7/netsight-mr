@@ -152,12 +152,14 @@ data class PairClaimRequest(
     val code: String = "",
     @SerialName("client_name") val clientName: String = "NetSight-MR-Android",
     val platform: String = "pico-os-6",
+    @SerialName("host_only") val hostOnly: Boolean = false,
 )
 
 @Serializable
 data class PairAutoRequest(
     @SerialName("client_name") val clientName: String = "NetSight-MR-Android",
     val platform: String = "pico-os-6",
+    @SerialName("host_only") val hostOnly: Boolean = false,
 )
 
 @Serializable

@@ -1,5 +1,15 @@
 # NetSight MR
 
+NetSight 在 PICO Space Pro 的共享空间显示已配对电脑的处理器、内存和可用的 GPU 读数。打开应用即可恢复已有配对。窗口每五秒读一次；断线时保留上次更新时间，缺失的传感器显示「暂无读数」。
+
+首次使用，在电脑上运行 NetSight 伴侣。已有 USB 或无线本机通道时，选择「连接此电脑」。已配置 HTTPS 的远程伴侣可选「使用配对码」，输入伴侣地址和电脑显示的六位码。可在「连接设置」更换电脑或解除配对。
+
+The native PICO and WebSpatial clients open directly to the paired computer. Both read system metrics, mark stale samples during a disconnection, and offer an English language switch in the header. New companion builds grant the panel only `host:read` access through `GET /api/v1/host`. Older v0.2 companions can still supply the host portion of their existing authenticated status response.
+
+<details>
+<summary>v0.2.0 已发布版本、旧版截图和 Web 客户端历史资料 · Earlier release</summary>
+
+
 **Kiroshi Optics × ctOS Mixed Reality LAN Scanner, Multi-Protocol Smart Home CyberDeck & Hardware RTSP/CCTV Floating Windows for PICO Space Pro**  
 **面向 PICO Space Pro（PICO OS 6 原生 Spatial Compose 6.3.4 & WebSpatial React 2.0）的赛博 Kiroshi 光学视野 × ctOS 实景多协议设备透视中控与硬件解码悬浮监控台**
 
@@ -353,3 +363,5 @@ cd web && npm ci && npm run dev
 ## License
 
 Released under the [MIT License](LICENSE).
+
+</details>

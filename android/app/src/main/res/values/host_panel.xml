@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="panel_home">My computer</string>
+    <string name="panel_connect">Connect a computer</string>
+    <string name="panel_local_hint">Open the NetSight companion on your computer, then use its existing USB or wireless connection.</string>
+    <string name="panel_local">Connect this computer</string>
+    <string name="panel_other">Use a pairing code</string>
+    <string name="panel_remote_hint">Enter the HTTPS address and six-digit code shown by the NetSight companion on your computer.</string>
+    <string name="panel_address">Companion address</string>
+    <string name="panel_code">Six-digit code</string>
+    <string name="panel_pair">Pair and connect</string>
+    <string name="panel_tunnel">Use the connected computer</string>
+    <string name="panel_loading">Connecting…</string>
+    <string name="panel_waiting">Reading computer status…</string>
+    <string name="panel_error_network">Cannot connect. Check that the companion is running and the connection is available.</string>
+    <string name="panel_error_code">Check the current pairing code on your computer and try again.</string>
+    <string name="panel_error_limit">Too many attempts. Wait a moment and try again with a fresh code.</string>
+    <string name="panel_error_expired">Your pairing has expired. Connect this computer again.</string>
+    <string name="panel_error_address">Enter an HTTPS address. A local tunnel can use http://127.0.0.1:9477.</string>
+    <string name="panel_error_data">The companion did not return computer readings. Check its version and retry.</string>
+    <string name="panel_live">Connected</string>
+    <string name="panel_offline">Connection lost</string>
+    <string name="panel_retry">Retry</string>
+    <string name="panel_last">Last updated %1$s</string>
+    <string name="panel_cpu">Processor</string>
+    <string name="panel_ram">Memory</string>
+    <string name="panel_gpu">Graphics</string>
+    <string name="panel_unavailable">Unavailable</string>
+    <string name="panel_ram_detail">%1$s GB of %2$s GB used</string>
+    <string name="panel_settings">Connection settings</string>
+    <string name="panel_forget">Unpair</string>
+    <string name="panel_forget_ask">Remove the pairing for this computer?</string>
+    <string name="panel_done">Done</string>
+    <string name="panel_cancel">Cancel</string>
+    <string name="panel_overview">System status</string>
+    <string name="panel_change">Change computer</string>
+    <string name="panel_stale">Showing the last available readings.</string>
+</resources>

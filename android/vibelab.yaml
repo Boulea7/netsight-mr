@@ -3,14 +3,11 @@
 
 app:
   name: NetSight MR
-  slogan: Kiroshi Mixed Reality LAN Scanner, Multi-Protocol Smart Home Deck & Hardware RTSP/CCTV Floating Windows for PICO Space Pro.
+  slogan: A shared-space system monitor for your paired computer.
   description: >-
-    NetSight MR turns PICO Space Pro into an authentic Cyberpunk Kiroshi Optics and Watch Dogs ctOS
-    Mixed Reality control deck for your real physical devices. Automatically scan your LAN in seconds
-    via on-device NsdManager and the local Go netdeck-bridge companion, decode live RTSP/ONVIF cameras
-    and Mac displays on Qualcomm hardware via Media3 ExoPlayer in floating 3D MR windows, control real
-    Home Assistant, Matter, Mi Home, Smart TV, and SSH/ADB/WoL targets with a 1.5s Hold-to-Breach
-    pinch safety gate, and hand off LAN peers straight to GazeDrop XR.
+    View CPU, memory and available GPU readings from your paired NetSight companion
+    in a quiet PICO spatial window. The panel restores an existing pairing, marks
+    stale readings during a disconnection and supports Chinese and English.
   tags:
     - vibelab_server_vibe_app_tag_productivity
     - vibelab_server_vibe_app_tag_utilities
@@ -21,12 +18,8 @@ app:
 version:
   name: V0.2.0
   notes: >-
-    NetSight MR V0.2.0 live multi-protocol release for PICO OS 6 Spatial Compose 6.3.4:
-    - Zero fake demo fallbacks: truthful 4-Stage Guided Onboarding Wizard (LAN Radar, 1-Tap Bridge Auto-Pair, Protocol Hubs, Pin to Reality)
-    - EncryptedSharedPreferences session persistence and automatic exponential-backoff WebSocket reconnect
-    - Hardware-accelerated Qualcomm Media3 ExoPlayer (RTSP/HLS) + MJPEG fallback in floating 3D NetSightVideoStream windows
-    - Real PICO HMD, Eye, Hand, and 6DoF Controller tracking with 1.5s Hold-to-Breach confirmation ring, HyperSense haptics, and Y/B Back interception
-    - Complete Simplified Chinese (zh-CN) & English localization, Kiroshi Dark / ctOS Frost themes, and GazeDrop XR deep-link handoff
+    The native client now opens directly to the paired computer. New companion
+    versions issue a host-only session. Existing v0.2 companions remain compatible.
 
 build:
   repo_url: https://github.com/Boulea7/netsight-mr
@@ -45,7 +38,6 @@ build:
   page_size_kb: 16
   features:
     - hand_tracking
-    - eye_tracking
     - mixed_reality
     - controller_support
   teammates: []
@@ -55,10 +47,5 @@ spatial:
   containers:
     - id: "NetSightOpticsDeck"
       form: "planar"
-    - id: "NetSightVideoStream"
-      form: "planar"
-    - id: "NetSightMRStage"
-      form: "stage"
-      style: "mixed"
   icon_spec: "PXRC-Package-R1001"
   experimental_api: true
