@@ -6,6 +6,8 @@ NetSight 在 PICO Space Pro 的共享空间显示已配对电脑的处理器、�
 
 在「系统状态」打开「最近采样」，可按时间比较本次连接最近 12 次读取的 CPU、内存和 GPU。断线期间显示「未收到采样」，恢复后继续记录。两端仅在当前会话内存中保留这些读数。[应用图标来源](docs/APP_ICON.md)
 
+Windows 用户可在 `bridge` 目录运行 `go build -o netdeck-bridge.exe ./cmd/netdeck-bridge` 构建当前版本。若只查看这台电脑的指标，可运行 `.\netdeck-bridge.exe -listen 127.0.0.1:9477 -discovery=false -mdns=false`，再通过已有的头显连接通道配对。内存可立即读取。CPU 利用率需要两个采样点，首次会显示缺测。多处理器组的 Windows 主机也会显示 CPU 缺测。
+
 The native PICO and WebSpatial clients open directly to the paired computer. Both read system metrics, mark stale samples during a disconnection, and offer an English language switch in the header. New companion builds grant the panel only `host:read` access through `GET /api/v1/host`. Older v0.2 companions can still supply the host portion of their existing authenticated status response.
 
 <details>
