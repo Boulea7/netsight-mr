@@ -6,16 +6,18 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * Dual aesthetic switcher used by the legacy HUD stack (the read-only ComputerPanel has its own
- * panel tokens in ui/PanelTokens.kt):
- * - CYBER_OPTICS: translucent dark Cyber Optics glass + amber/cyan tactical HUD.
- * - the frost theme entry (legacy identifier CTOS_MINIMAL) is being renamed to METRO_FROST under
- *   the T08 IP rename; the coordinated reference migration is tracked in
- *   docs/iterate/contracts/B-T08.md.
+ * Theme identifier vocabulary for the NetSight visual language. The legacy HUD stack that
+ * consumed this switcher was removed on the iterate branch (T07 route B); the read-only
+ * ComputerPanel uses its own panel tokens in ui/PanelTokens.kt. The ids stay aligned with the
+ * Web `AestheticTheme` union in web/src/protocol/types.ts:
+ * - CYBER_OPTICS / 'cyber-optics': the original Cyber Optics (赛博光学) dark glass theme.
+ * - METRO_FROST / 'metro-frost': the original Metro Frost (都市霜白) white/cyan theme,
+ *   renamed from the former third-party-derived frost identifier under the T08 IP rename
+ *   (candidate names are pending user confirmation; see the board repo IP_RENAME_MAP.md).
  */
 enum class NetSightThemeMode {
     CYBER_OPTICS,
-    CTOS_MINIMAL,
+    METRO_FROST,
 }
 
 enum class AppLanguage {

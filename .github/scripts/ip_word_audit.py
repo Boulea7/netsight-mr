@@ -98,7 +98,22 @@ DEFAULT_ALLOWLIST = {
     SELF_REL,
     "docs/MEDIA_PRIVACY_HANDOFF.md",
     "docs/pr1-triage.md",
+    # Integration PR description documents the rename with the old candidate
+    # names as the before-state (D-T08 section 3 allows analysis/evidence refs).
+    "docs/iterate/PR_DESCRIPTION.zh-en.md",
 }
+
+# Directory prefixes of handover/contract evidence that quote the lexicon while
+# recording the cross-zone rename contracts (docs/iterate/contracts/*.md).
+DEFAULT_ALLOW_PREFIXES = (
+    "docs/iterate/contracts/",
+)
+
+
+def is_allowlisted(rel_posix: str, allow: set[str], allow_prefixes: tuple[str, ...]) -> bool:
+    if rel_posix in allow:
+        return True
+    return any(rel_posix.startswith(prefix) for prefix in allow_prefixes)
 
 
 @dataclass
@@ -168,7 +183,7 @@ def scan(root: Path, allow: set[str], path_substrs: list[str]) -> list[Finding]:
     findings: list[Finding] = []
     for rel in sorted(list_files(root)):
         rel_posix = rel.replace(os.sep, "/")
-        if rel_posix in allow:
+        if is_allowlisted(rel_posix, allow, DEFAULT_ALLOW_PREFIXES):
             continue
         if path_substrs and not any(s in rel_posix for s in path_substrs):
             continue
