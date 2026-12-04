@@ -116,7 +116,7 @@ make audit         # .github/scripts/zero_leak_audit.py 密钥/IP/序列号/违�
 make lint-spatial  # 可选：pico-space-pro-kit 的 spatial-lint（web/ 与 android/）
 ```
 
-本轮迭代的测试基线（2026-12-04 本机复跑）：Go 12 个 internal 包 `go test -race` 全 ok；Web Vitest 32+ 用例与 `tsc --noEmit` 通过；Android `testDebugUnitTest` 25 个 JVM 用例通过；`zero_leak_audit.py` 190+ 文件通过；`vibelab_check.py` 对 `android/` 工程根的结构/契约/APK 16KB 检查通过；T28 后宽海报与方海报素材项转 PASS（PASS 20 / WARN 0 / FAIL 3，剩余 3 项为 T33 真机详情图）。
+本轮迭代的测试基线（2026-12-04 集成分支 `claude/ns-xr-iterate` 合并 A–E 后本机复跑）：Go `go vet ./...` 干净、`go test -race -count=1 ./...` 全部包通过（11 个含测试包全 ok）；Web Vitest 4 个测试文件 62/62 通过（旧 HUD 的 App/engine 测试随 T07 路线 B 删除）、`tsc --noEmit` 0 错、`vite build` 成功，测试计数对账含 `insufficient_scope` 403 用例；Android `:app:testDebugUnitTest` 13 个测试类 73/73 通过（0 失败 0 错误）、`:app:lintDebug` 无 error（33 条既有 warning），计数对账含 HostMonitor/ComputerPanel 套件标记，Debug 与 unsigned Release APK 均构建成功；Python 门禁全绿：`zero_leak_audit.py` 248 文件、`ip_word_audit.py` 产品树 0 命中（契约证据目录走 allowlist）、`entry_guard.py`、`i18n_check.py`（Android 70/70、Web 68/68、76 条映射）及其 9 个单测、`asset_audit.py`（4 素材 READY / 3 个 T33 详情图 PENDING）及其 11 个单测，`.github/scripts` 全部 20 个 unittest 通过，`make audit` 退出 0；无头夹具截图 15 张 0 pageerror（`docs/iterate/shots/`）。`vibelab_check.py` 对 `android/` 工程根的结构/契约/APK 16KB 检查通过；T28 后宽海报与方海报素材项转 PASS（PASS 20 / WARN 0 / FAIL 3，剩余 3 项为 T33 真机详情图）。
 
 ## 文档与技能 / Documentation
 
