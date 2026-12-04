@@ -6,6 +6,8 @@ NetSight 在 PICO Space Pro 的共享空间显示已配对电脑的处理器、�
 
 要检查头显自身的连接，在配对页或已连接的电脑首页选择「头显网络诊断」，再点「开始检测」。应用沿 Android 分配的默认网络解析 PICO 国区商店、校验 HTTPS 业务应答，并从 PICO 互联下载服务读取 1 MiB。结果分别列出系统报告的 VPN 或网络、Wi-Fi 协商接收速率，以及含建连时间的短下载速度。返回后可重看本次结果。检测不需要电脑、位置权限或登录，不记录网络名称、地址和应用流量。[PICO 国区商店](https://store.picoxr.com/cn/) · [PICO 互联下载](https://www.picoxr.com/cn/software/pico-connect)
 
+0.3.1 单列 Android 报告的接收速率。使用 Wi-Fi 7 多链路时，向下可看系统公开的各条链路、信道、状态和收发速率；缺测保留「未报告」，系统上报 0 时显示 0。Wi-Fi 7 标志本身不能确认已启用多链路。比较实际下载表现请看 1 MiB 文件样本。[Android WifiInfo](https://developer.android.com/reference/android/net/wifi/WifiInfo) · [Android MloLink](https://developer.android.com/reference/android/net/wifi/MloLink)
+
 在「系统状态」打开「最近采样」，可按时间比较本次连接最近 12 次读取的 CPU、内存和 GPU。百分比保留伴侣提供的一位小数，内存容量以 GiB 显示。断线期间显示「未收到采样」，恢复后继续记录。两端仅在当前会话内存中保留这些读数。[应用图标来源](docs/APP_ICON.md)
 
 ![最近采样按一位小数显示 CPU 和内存，GPU 一栏显示暂无读数](docs/media/windows-samples-decimal.webp)

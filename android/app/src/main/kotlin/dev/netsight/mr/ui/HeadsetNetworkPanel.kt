@@ -114,7 +114,13 @@ internal fun HeadsetNetworkPanel(res: Resources, locale: Locale, previous: Compl
     if (current.path.wifiRxMbps != null || current.path.transport in setOf(AppTransport.Vpn, AppTransport.Wifi)) {
         val link = current.path.wifiRxMbps?.let { res.getString(R.string.net_link_value, format.format(it)) }
             ?: res.getString(R.string.net_unknown)
-        NetworkLine(res.getString(R.string.net_link), link)
+        val note = when {
+            current.path.mlo == null -> ""
+            current.path.mlo.links.isNotEmpty() -> res.getString(R.string.net_mlo_see)
+            current.path.mlo.confirmed -> res.getString(R.string.net_mlo_hidden)
+            else -> res.getString(R.string.net_mlo_wifi7)
+        }
+        NetworkLine(res.getString(R.string.net_link), if (note.isEmpty()) link else "$link\n$note")
     }
     Divider()
     fun detail(reading: NetworkReading?, value: (NetworkReading) -> String) = when {
@@ -135,6 +141,27 @@ internal fun HeadsetNetworkPanel(res: Resources, locale: Locale, previous: Compl
         current.download?.issue != null && current.store?.issue == null && current.store != null -> R.string.net_download_split
         else -> R.string.net_scope
     }))
+    val links = current.path.mlo?.links.orEmpty()
+    if (links.isNotEmpty()) {
+        Divider()
+        Text(res.getString(R.string.net_mlo_title), color = Ink, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+        for (link in links) {
+            val label = listOfNotNull(link.band?.let { "${it.ghz} GHz" }, link.channel?.let {
+                res.getString(R.string.net_mlo_channel, it)
+            }).joinToString(" · ").ifEmpty {
+                link.id?.let { res.getString(R.string.net_mlo_link_id, it) } ?: res.getString(R.string.net_mlo_unnamed)
+            }
+            val state = res.getString(when (link.state) {
+                LinkState.Active -> R.string.net_mlo_active
+                LinkState.Idle -> R.string.net_mlo_idle
+                LinkState.Unassociated -> R.string.net_mlo_unassociated
+                LinkState.Unknown -> if (link.associated) R.string.net_mlo_associated else R.string.net_mlo_advertised
+            })
+            fun rate(value: Int?) = value?.let { "${format.format(it)} Mbps" } ?: res.getString(R.string.net_mlo_missing)
+            NetworkLine(label, res.getString(R.string.net_mlo_rates, state, rate(link.rxMbps), rate(link.txMbps)))
+        }
+        Detail(res.getString(R.string.net_mlo_scope))
+    }
 }
 
 @Composable

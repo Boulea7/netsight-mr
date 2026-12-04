@@ -40,7 +40,7 @@ class HeadsetNetworkSmokeRunner : Instrumentation() {
         try {
             val app = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
             out.putLong("version_code", app.longVersionCode)
-            if (!sameUid || !plainApplication || ctx.packageName != "dev.netsight.mr" || app.longVersionCode != 3L) {
+            if (!sameUid || !plainApplication || ctx.packageName != "dev.netsight.mr" || app.longVersionCode != 4L) {
                 state = "wrong_target"
             } else {
                 val manager = ctx.getSystemService(ConnectivityManager::class.java)
@@ -60,7 +60,28 @@ class HeadsetNetworkSmokeRunner : Instrumentation() {
         }
         latest?.let { result ->
             out.putString("default_transport", result.path.transport.name)
-            result.path.wifiRxMbps?.let { out.putInt("wifi_negotiated_rx_mbps", it) }
+            result.path.wifiRxMbps?.let {
+                out.putInt("wifi_android_rx_mbps", it)
+                out.putInt("wifi_negotiated_rx_mbps", it)
+            }
+            val mlo = result.path.mlo
+            out.putString("wifi_mlo_public_status", when {
+                mlo == null -> "not_reported"
+                mlo.links.isNotEmpty() -> "visible_links"
+                mlo.confirmed -> "confirmed_no_visible_links"
+                else -> "wifi7_mlo_unconfirmed"
+            })
+            out.putInt("wifi_mlo_visible_count", mlo?.links?.size ?: 0)
+            mlo?.links?.forEachIndexed { index, link ->
+                val key = "wifi_mlo_${index + 1}_"
+                out.putString(key + "source", if (link.associated) "associated" else "affiliated")
+                out.putString(key + "state", link.state.name)
+                link.id?.let { out.putInt(key + "link_id", it) }
+                link.band?.let { out.putString(key + "band_ghz", it.ghz) }
+                link.channel?.let { out.putInt(key + "channel", it) }
+                link.rxMbps?.let { out.putInt(key + "rx_mbps", it) }
+                link.txMbps?.let { out.putInt(key + "tx_mbps", it) }
+            }
             out.putBoolean("system_proxy_configured", result.path.systemProxy)
             out.putBoolean("network_changed", result.networkChanged)
             out.reading("dns", result.dns)

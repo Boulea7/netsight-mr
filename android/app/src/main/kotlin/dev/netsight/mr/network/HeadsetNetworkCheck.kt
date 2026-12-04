@@ -32,6 +32,7 @@ internal data class AppPath(
     val networkHandle: Long? = null,
     val wifiRxMbps: Int? = null,
     val systemProxy: Boolean = false,
+    val mlo: WifiMloReadings? = null,
 )
 
 @Suppress("DEPRECATION")
@@ -56,7 +57,8 @@ internal fun appPath(manager: ConnectivityManager, radio: WifiManager?): AppPath
             } else null
         } catch (_: SecurityException) { null }
         val proxy = try { manager.defaultProxy != null } catch (_: SecurityException) { false }
-        AppPath(transport, active.networkHandle, wifi?.rxLinkSpeedMbps?.takeIf { it > 0 }, proxy)
+        AppPath(transport, active.networkHandle, wifi?.rxLinkSpeedMbps?.takeIf { it >= 0 }, proxy,
+            wifi?.let(::readWifiMlo))
     }
 } catch (_: SecurityException) {
     AppPath(AppTransport.Unknown)
@@ -219,8 +221,8 @@ internal suspend fun runHeadsetCheck(
             update(HeadsetCheckResult(current, networkChanged = true))
             return false
         }
-        result = next
-        update(next)
+        result = next.copy(path = current)
+        update(result)
         return true
     }
     if (!publish(result.copy(dns = dns()))) return

@@ -13,8 +13,8 @@ android {
         applicationId = "dev.netsight.mr"
         minSdk = 32
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
         testApplicationId = "dev.netsight.mr.networkcheck"
         testInstrumentationRunner = "dev.netsight.mr.network.HeadsetNetworkSmokeRunner"
 
