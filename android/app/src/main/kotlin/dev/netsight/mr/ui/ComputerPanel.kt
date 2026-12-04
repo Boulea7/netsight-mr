@@ -52,6 +52,7 @@ import dev.netsight.mr.network.ComputerReadings
 import dev.netsight.mr.network.HostHttpException
 import dev.netsight.mr.network.HostMonitor
 import dev.netsight.mr.network.NetDeckBridgeClient
+import dev.netsight.mr.network.PairScopeRejectedException
 import dev.netsight.mr.network.SecureBridgeTokenStore
 import dev.netsight.mr.network.computerOrigin
 import dev.netsight.mr.network.HostSample
@@ -74,12 +75,12 @@ private val Field = Color(0xFFF0F2F0)
 private val Tint = Color(0xFF39705A)
 private val ContentSurface = Color(0xFFFCFDFB)
 private val WindowShape = RoundedCornerShape(28.dp)
-private enum class PanelPage { Home, Settings, Pair, History, Network }
 
 private fun errorMessage(error: Exception, pairing: Boolean): Int = when {
     error is HostHttpException && error.status == 429 -> R.string.panel_error_limit
     error is HostHttpException && error.status in setOf(401, 403) ->
         if (pairing) R.string.panel_error_code else R.string.panel_error_expired
+    error is PairScopeRejectedException -> R.string.panel_error_scope
     error is IOException -> R.string.panel_error_network
     else -> R.string.panel_error_data
 }
@@ -107,8 +108,17 @@ fun ComputerPanel() {
     var code by remember { mutableStateOf("") }
     var pairingError by remember { mutableStateOf<Int?>(null) }
     var pairing by remember { mutableStateOf(false) }
+    var forgetting by remember { mutableStateOf(false) }
     var forget by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
+    // True while the "Change computer" form is open over a live session: the old poller pauses so
+    // it cannot overwrite the address the user is editing or race the new pairing.
+    var changeFormOpen by remember { mutableStateOf(false) }
+    // Dedicated 403 insufficient_scope state; the session is retained and the panel stays put.
+    var scopeMismatch by remember { mutableStateOf(false) }
+    // Generation token for the polling loop: every (re)start takes a new epoch and late continuations
+    // from a previous loop cannot apply state after the effect was cancelled or the session changed.
+    val pollEpoch = remember { java.util.concurrent.atomic.AtomicLong(0) }
     var history by remember(session) { mutableStateOf(emptyList<HostSample>()) }
     val lastSample = history.firstOrNull { it.readings != null }
     var readError by remember(session) { mutableStateOf<Int?>(null) }
@@ -117,30 +127,46 @@ fun ComputerPanel() {
 
     LaunchedEffect(session, reload) {
         val paired = session ?: return@LaunchedEffect
+        val epoch = pollEpoch.incrementAndGet()
         val reader = monitor.reader(paired)
         while (isActive) {
+            if (pollEpoch.get() != epoch || session != paired) return@LaunchedEffect
+            if (changeFormOpen) {
+                delay(250)
+                continue
+            }
             try {
                 val latest = reader.read()
-                if (!isActive || session != paired) return@LaunchedEffect
+                if (!isActive || pollEpoch.get() != epoch || session != paired) return@LaunchedEffect
                 history = history.withSample(HostSample(System.currentTimeMillis(), latest))
                 readError = null
+                scopeMismatch = false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!isActive || session != paired) return@LaunchedEffect
-                val message = errorMessage(e, pairing = false)
-                if (message == R.string.panel_error_expired) {
-                    // This origin rejected its own saved token. A transient failure keeps the pairing intact.
+                if (!isActive || pollEpoch.get() != epoch || session != paired) return@LaunchedEffect
+                val authKind = classifyAuthError(e)
+                if (authKind == PanelAuthKind.SessionExpired) {
+                    // Only HTTP 401 invalidates the saved token. A 403 (including insufficient_scope)
+                    // is a permission/version mismatch and must keep the pairing intact (review B1).
                     store.clear()
                     address = paired.baseUrl
                     manual = paired.baseUrl != NetDeckBridgeClient.DEFAULT_LOOPBACK_URL
+                    changeFormOpen = false
+                    scopeMismatch = false
                     session = null
-                    pairingError = message
+                    pairingError = R.string.panel_error_expired
                     if (page != PanelPage.Network) page = PanelPage.Pair
                     return@LaunchedEffect
                 }
                 history = history.withSample(HostSample(System.currentTimeMillis(), null))
-                readError = message
+                if (authKind == PanelAuthKind.ScopeMismatch || authKind == PanelAuthKind.Forbidden) {
+                    scopeMismatch = true
+                    readError = R.string.panel_error_scope
+                } else {
+                    scopeMismatch = false
+                    readError = errorMessage(e, pairing = false)
+                }
             }
             delay(if (readError == null) 5_000 else 10_000)
         }
@@ -163,13 +189,18 @@ fun ComputerPanel() {
                 session = paired
                 address = paired.baseUrl
                 code = ""
+                changeFormOpen = false
+                scopeMismatch = false
                 page = PanelPage.Home
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                pairingError = if (pairCode == null && e is HostHttpException && e.status == 403) {
-                    R.string.panel_error_network
-                } else errorMessage(e, pairing = true)
+                pairingError = when {
+                    e is PairScopeRejectedException -> R.string.panel_error_scope
+                    pairCode == null && e is HostHttpException && e.status == 403 ->
+                        R.string.panel_error_network
+                    else -> errorMessage(e, pairing = true)
+                }
             } finally {
                 pairing = false
             }
@@ -189,8 +220,9 @@ fun ComputerPanel() {
             Text("NetSight", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             if (screen != PanelPage.Settings) {
-                PanelButton(res.getString(R.string.panel_settings), enabled = !pairing, icon = R.drawable.panel_settings_2) {
+                PanelButton(res.getString(R.string.panel_settings), enabled = !pairing && !forgetting, icon = R.drawable.panel_settings_2) {
                     code = ""
+                    changeFormOpen = false
                     page = PanelPage.Settings
                 }
             }
@@ -245,10 +277,11 @@ fun ComputerPanel() {
                             page = PanelPage.Network
                         }
                         if (session != null) {
-                            PanelButton(res.getString(R.string.panel_cancel), enabled = !pairing) {
-                                page = PanelPage.Settings
+                            PanelButton(res.getString(R.string.panel_cancel), enabled = !pairing && !forgetting) {
+                                changeFormOpen = false
                                 code = ""
                                 pairingError = null
+                                page = PanelPage.Settings
                             }
                         }
                     }
@@ -304,27 +337,44 @@ fun ComputerPanel() {
                         }
                         if (forget && session != null) {
                             Detail(res.getString(R.string.panel_forget_ask))
-                            PanelButton(res.getString(R.string.panel_forget), primary = true) {
-                                store.clear()
-                                session = null
-                                code = ""
-                                address = ""
-                                manual = false
-                                readError = null
-                                pairingError = null
-                                forget = false
-                                page = PanelPage.Pair
+                            PanelButton(
+                                res.getString(if (forgetting) R.string.panel_forgetting else R.string.panel_forget),
+                                primary = true,
+                                enabled = !forgetting,
+                            ) {
+                                val current = session ?: return@PanelButton
+                                forgetting = true
+                                scope.launch {
+                                    // Revoke is best-effort inside forgetPanelSession; local clear always runs.
+                                    forgetPanelSession(
+                                        session = current,
+                                        revoke = { monitor.revokePairing(it) },
+                                        clearLocal = { store.clear() },
+                                    )
+                                    session = null
+                                    code = ""
+                                    address = ""
+                                    manual = false
+                                    readError = null
+                                    scopeMismatch = false
+                                    pairingError = null
+                                    forget = false
+                                    changeFormOpen = false
+                                    forgetting = false
+                                    page = PanelPage.Pair
+                                }
                             }
-                            PanelButton(res.getString(R.string.panel_cancel)) { forget = false }
+                            PanelButton(res.getString(R.string.panel_cancel), enabled = !forgetting) { forget = false }
                         } else {
-                            PanelButton(res.getString(R.string.panel_done), primary = true) { page = PanelPage.Home }
-                            if (session != null) PanelButton(res.getString(R.string.panel_change)) {
+                            PanelButton(res.getString(R.string.panel_done), primary = true, enabled = !forgetting) { page = PanelPage.Home }
+                            if (session != null) PanelButton(res.getString(R.string.panel_change), enabled = !forgetting) {
                                 manual = true
                                 code = ""
                                 pairingError = null
+                                changeFormOpen = true
                                 page = PanelPage.Pair
                             }
-                            if (session != null) PanelButton(res.getString(R.string.panel_forget)) { forget = true }
+                            if (session != null) PanelButton(res.getString(R.string.panel_forget), enabled = !forgetting) { forget = true }
                         }
                     }
                 }

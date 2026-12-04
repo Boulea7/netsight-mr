@@ -16,6 +16,7 @@
     <string name="panel_error_code">配对码已失效或不正确。请查看电脑上的最新配对码。</string>
     <string name="panel_error_limit">尝试次数较多，请稍后使用新的配对码重试。</string>
     <string name="panel_error_expired">配对已失效，请重新连接这台电脑。</string>
+    <string name="panel_error_scope">电脑上的伴侣与本面板的权限要求不匹配。请把电脑上的 NetSight 伴侣更新到最新版本，然后重试或重新配对。</string>
     <string name="panel_error_address">请输入完整的 HTTPS 地址。本机通道可使用 http://127.0.0.1:9477。</string>
     <string name="panel_error_data">伴侣未返回可用的电脑状态。请检查伴侣版本后重试。</string>
     <string name="panel_live">已连接</string>
@@ -29,6 +30,7 @@
     <string name="panel_ram_detail">已用 %1$s GiB，共 %2$s GiB</string>
     <string name="panel_settings">连接设置</string>
     <string name="panel_forget">解除配对</string>
+    <string name="panel_forgetting">正在解除配对…</string>
     <string name="panel_forget_ask">要移除这台电脑的配对吗？</string>
     <string name="panel_done">完成</string>
     <string name="panel_cancel">取消</string>

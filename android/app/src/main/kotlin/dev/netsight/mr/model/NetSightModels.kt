@@ -171,6 +171,29 @@ data class PairClaimResponse(
     @SerialName("auto_paired") val autoPaired: Boolean = false,
 )
 
+/**
+ * Verdict for the scopes returned by a pairing claim.
+ *
+ * - [HostRead]: the companion explicitly grants the read-only `host:read` scope the panel needs.
+ * - [LegacyWide]: the response carries no scopes (older companion); the session is accepted and
+ *   recorded as a legacy wide grant instead of being silently treated as a scoped token.
+ * - [MissingHostRead]: scopes are present but do not include `host:read`; the panel must not store
+ *   the session and must show the version/permission mismatch state.
+ */
+enum class PairScopeStatus { HostRead, LegacyWide, MissingHostRead }
+
+object PairScopePolicy {
+    const val HOST_READ_SCOPE = "host:read"
+
+    fun classify(scopes: List<String>): PairScopeStatus = when {
+        scopes.isEmpty() -> PairScopeStatus.LegacyWide
+        scopes.contains(HOST_READ_SCOPE) -> PairScopeStatus.HostRead
+        else -> PairScopeStatus.MissingHostRead
+    }
+
+    fun hasHostRead(scopes: List<String>): Boolean = scopes.contains(HOST_READ_SCOPE)
+}
+
 @Serializable
 data class RamBudget(
     val available: Float = 12f,

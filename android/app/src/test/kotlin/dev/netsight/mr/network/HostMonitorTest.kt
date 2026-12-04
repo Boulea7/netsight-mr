@@ -137,4 +137,70 @@ class HostMonitorTest {
         assertEquals(origin, paired.baseUrl)
         assertEquals(1, requestCount)
     }
+
+    @Test fun pairRejectsScopesThatOmitHostReadInsteadOfStoringTheToken() = runBlocking {
+        val monitor = monitor { request ->
+            assertEquals("/api/v1/pair/claim", request.url.encodedPath)
+            200 to """{"token":"wide-token","scopes":["telemetry:read","stream:read"],"session_id":"s"}"""
+        }
+        val failure = runCatching { monitor.pair(origin, "123456") }.exceptionOrNull()
+        assertTrue(failure is PairScopeRejectedException)
+        assertEquals(listOf("telemetry:read", "stream:read"), (failure as PairScopeRejectedException).grantedScopes)
+    }
+
+    @Test fun pairWithoutScopesIsAcceptedAsLegacyWideGrantAndMarked() = runBlocking {
+        val monitor = monitor {
+            200 to """{"token":"legacy-token","session_id":"legacy-session","expires_at":""}"""
+        }
+        val paired = monitor.pair(origin, "123456")
+        assertEquals("legacy-token", paired.token)
+        assertEquals("legacy-session", paired.sessionId)
+        assertTrue(paired.scopes.isEmpty())
+    }
+
+    @Test fun pairCarriesTheGrantedHostReadScopesIntoTheStoredSession() = runBlocking {
+        val monitor = monitor {
+            200 to """{"token":"scoped-token","scopes":["host:read"],"session_id":"s2"}"""
+        }
+        val paired = monitor.pair(origin, "123456")
+        assertEquals(listOf("host:read"), paired.scopes)
+    }
+
+    @Test fun revokePostsTheBearerTokenToTheRevokeRouteAndReportsSuccess() = runBlocking {
+        val seen = mutableListOf<Triple<String, String, String>>()
+        val monitor = monitor { request ->
+            seen += Triple(request.method, request.url.encodedPath, request.header("Authorization").orEmpty())
+            200 to """{"ok":true}"""
+        }
+        assertTrue(monitor.revokePairing(session))
+        assertEquals(listOf(Triple("POST", "/api/v1/pair/revoke", "Bearer test-session")), seen)
+    }
+
+    @Test fun revokeReturnsFalseOnHttpErrorAndTransportFailureWithoutThrowing() = runBlocking {
+        val rejected = monitor { 401 to """{"ok":false,"error":"unauthorized"}""" }
+        assertFalse(rejected.revokePairing(session))
+
+        val broken = monitor { throw java.io.IOException("connection refused") }
+        assertFalse(broken.revokePairing(session))
+
+        val badOrigin = session.copy(baseUrl = "http://desktop.example")
+        assertFalse(monitor { 200 to "{}" }.revokePairing(badOrigin))
+    }
+
+    @Test fun insufficientScopeErrorCodeIsParsedAndSurfacedOnRead() = runBlocking {
+        val monitor = monitor { request ->
+            if (request.url.encodedPath == "/api/v1/host") {
+                403 to """{"ok":false,"error":"insufficient_scope","message":"lacks host:read"}"""
+            } else {
+                200 to liveHost
+            }
+        }
+        val error = runCatching { monitor.reader(session).read() }.exceptionOrNull()
+        assertTrue(error is HostHttpException)
+        assertEquals(403, (error as HostHttpException).status)
+        assertEquals("insufficient_scope", error.errorCode)
+        assertEquals("insufficient_scope", HostMonitor.parseErrorCode("""{"error":"insufficient_scope"}"""))
+        assertNull(HostMonitor.parseErrorCode("not json"))
+        assertNull(HostMonitor.parseErrorCode("""{"message":"boom"}"""))
+    }
 }

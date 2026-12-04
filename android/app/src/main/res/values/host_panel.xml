@@ -16,6 +16,7 @@
     <string name="panel_error_code">Check the current pairing code on your computer and try again.</string>
     <string name="panel_error_limit">Too many attempts. Wait a moment and try again with a fresh code.</string>
     <string name="panel_error_expired">Your pairing has expired. Connect this computer again.</string>
+    <string name="panel_error_scope">The companion on this computer uses a different permission set. Update the NetSight companion on the computer to the latest version, then retry or pair again.</string>
     <string name="panel_error_address">Enter an HTTPS address. A local tunnel can use http://127.0.0.1:9477.</string>
     <string name="panel_error_data">The companion did not return computer readings. Check its version and retry.</string>
     <string name="panel_live">Connected</string>
@@ -29,6 +30,7 @@
     <string name="panel_ram_detail">%1$s GiB of %2$s GiB used</string>
     <string name="panel_settings">Connection settings</string>
     <string name="panel_forget">Unpair</string>
+    <string name="panel_forgetting">Removing pairing…</string>
     <string name="panel_forget_ask">Remove the pairing for this computer?</string>
     <string name="panel_done">Done</string>
     <string name="panel_cancel">Cancel</string>

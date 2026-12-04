@@ -6,16 +6,36 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
+import dev.netsight.mr.model.PairScopePolicy
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.RequestBody.Companion.toRequestBody
 import kotlin.coroutines.resumeWithException
 
-class HostHttpException(val status: Int) : IOException("HTTP $status")
+/** HTTP failure carrying the bridge's machine-readable `error` code when the body is JSON. */
+class HostHttpException(val status: Int, val errorCode: String? = null) :
+    IOException("HTTP $status${errorCode?.let { " ($it)" } ?: ""}")
+
+/**
+ * The bridge rejected a request because the session lacks the required scope
+ * (`error == "insufficient_scope"`). The panel keeps the session and shows the dedicated
+ * version/permission mismatch state instead of treating this as an expired pairing.
+ */
+data class HostScopeMismatch(
+    val requiredScope: String = PairScopePolicy.HOST_READ_SCOPE,
+    val grantedScopes: List<String> = emptyList(),
+)
+
+/** Pairing succeeded at the transport level but the granted scopes do not include `host:read`. */
+class PairScopeRejectedException(val grantedScopes: List<String>) :
+    IOException("Pair response scopes do not include ${PairScopePolicy.HOST_READ_SCOPE}: $grantedScopes")
 
 @Serializable
 data class ComputerReadings(
@@ -79,7 +99,42 @@ class HostMonitor(
             bridge.claimPairCode(origin, code, hostOnly = true)
         }.getOrThrow()
         require(claim.token.isNotBlank())
-        return StoredBridgeSession(origin, claim.token, claim.sessionId, claim.expiresAt)
+        // Validate the granted scopes before persisting anything: a non-empty scope set without
+        // host:read is a version/permission mismatch; an empty set is a legacy wide grant.
+        when (PairScopePolicy.classify(claim.scopes)) {
+            dev.netsight.mr.model.PairScopeStatus.HostRead,
+            dev.netsight.mr.model.PairScopeStatus.LegacyWide -> Unit
+            dev.netsight.mr.model.PairScopeStatus.MissingHostRead ->
+                throw PairScopeRejectedException(claim.scopes)
+        }
+        return StoredBridgeSession(origin, claim.token, claim.sessionId, claim.expiresAt, claim.scopes)
+    }
+
+    /**
+     * Best-effort server-side revocation before the local pairing is removed.
+     * Never throws: a failed revocation must not block the local clear (T02/B3).
+     */
+    suspend fun revokePairing(session: StoredBridgeSession): Boolean {
+        val base = computerOrigin(session.baseUrl) ?: return false
+        val request = Request.Builder()
+            .url("$base/api/v1/pair/revoke")
+            .header("Authorization", "Bearer ${session.token}")
+            .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        return suspendCancellableCoroutine { pending ->
+            val call = http.newCall(request)
+            call.timeout().timeout(REVOKE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            pending.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    pending.resumeWith(Result.success(false))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { pending.resumeWith(Result.success(it.code in 200..299)) }
+                }
+            })
+        }
     }
 
     fun reader(session: StoredBridgeSession) = Reader(session)
@@ -124,7 +179,9 @@ class HostMonitor(
                     override fun onResponse(call: Call, response: Response) {
                         pending.resumeWith(runCatching {
                             response.use {
-                                if (!it.isSuccessful) throw HostHttpException(it.code)
+                                if (!it.isSuccessful) {
+                                    throw HostHttpException(it.code, parseErrorCode(it.body?.string().orEmpty()))
+                                }
                                 ComputerReadings.parse(it.body?.string().orEmpty())
                             }
                         })
@@ -132,5 +189,15 @@ class HostMonitor(
                 })
             }
         }
+    }
+
+    companion object {
+        private const val REVOKE_TIMEOUT_SECONDS = 3L
+
+        /** Extracts the bridge error code (`error` field) from a JSON error body, if present. */
+        internal fun parseErrorCode(body: String): String? = runCatching {
+            val obj = NetDeckProtocolParser.json.parseToJsonElement(body) as? JsonObject ?: return@runCatching null
+            (obj["error"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 }
