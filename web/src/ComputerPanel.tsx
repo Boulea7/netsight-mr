@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import {
-  computerOrigin, DEFAULT_BRIDGE_URL, forgetHostSession, HostHttpError,
-  pairComputer, readComputer, rememberHostSession, restoreHostSession, withHostSample,
-  type HostSample, type HostSession,
+  computerOrigin, DEFAULT_BRIDGE_URL, forgetHostSession, HostHttpError, HostScopeMismatchError,
+  makeHostSample, pairComputer, readComputer, rememberHostSession, restoreHostSession,
+  revokeHostSession, withHostSample, type HostSample, type HostSession,
 } from './bridge/host'
 
-const strings = {
+export const strings = {
   zh: {
     history: '最近采样', historyScope: '保留本次连接最近 12 次记录，最新的在上方。', backLive: '返回系统状态', received: '读取时间', missed: '未收到采样',
-    home: '我的电脑', link: '连接电脑', options: '连接设置', local: '连接此电脑', codeMode: '使用配对码',
+    home: '我的电脑', link: '连接电脑', options: '连接设置', settings: '设置', navLabel: '面板操作', local: '连接此电脑', codeMode: '使用配对码',
     localHint: '在电脑上打开 NetSight 伴侣，然后通过已有的 USB 或无线通道连接。',
     manualHint: '输入电脑上 NetSight 伴侣的 HTTPS 地址，以及它显示的六位配对码。',
     address: '伴侣地址', code: '六位配对码', pair: '配对并连接', useLocal: '使用已连接的电脑', waiting: '正在连接…',
@@ -16,13 +16,26 @@ const strings = {
     retry: '重试', network: '无法连接。请确认伴侣正在运行，并检查连接通道。',
     expired: '配对已失效，请重新连接这台电脑。', invalidCode: '请查看电脑上的最新配对码并重试。',
     limit: '尝试次数较多，请稍后使用新的配对码重试。', invalid: '请输入有效的 HTTPS 地址，或使用本机通道。',
-    reduced: '减少透明度', follows: '已跟随设备设置', stale: '以下为上次读取的状态。', metrics: '系统状态', cpu: '处理器', ram: '内存', gpu: '图形处理器',
+    reduced: '减少透明度', glass: '液态玻璃', follows: '已跟随设备设置', stale: '以下为上次读取的状态。', metrics: '系统状态', cpu: '处理器', ram: '内存', gpu: '图形处理器',
     unavailable: '暂无读数', used: '已用', of: '共', done: '完成', change: '更换电脑',
     forget: '解除配对', confirm: '要移除这台电脑的配对吗？', cancel: '取消',
+    scopeTitle: '版本或权限不匹配',
+    scopeBody: '这台电脑上的 NetSight 伴侣没有授予读取电脑指标所需的权限。会话已保留；请在电脑上更新 NetSight 伴侣后重新配对。',
+    scopeForm: '伴侣权限不匹配，请更新电脑上的 NetSight 伴侣后重试。', repair: '重新配对',
+    howToConnect: '如何连接', channelMissing: '未检测到头显到电脑的通道',
+    channelHint: '请先在电脑上启动 NetSight 伴侣（默认端口 9477），再用下面任一种方式打通头显到电脑的通道，然后回到本页连接 127.0.0.1:9477。',
+    copy: '复制', copied: '已复制',
+    step1: '在电脑上打开 NetSight 伴侣，确认它正在运行。',
+    step2: '用 USB、无线隧道或同一局域网把电脑与头显连起来。',
+    step3: '在本页选择本机通道，或输入伴侣显示的六位配对码。',
+    commandTunnel: '隧道工具', commandAdb: 'ADB 反向', commandSsh: 'SSH 反向',
+    languageSwitch: 'English',
+    offlineNext: '请在电脑上打开 NetSight 伴侣，并检查头显到电脑的通道（隧道或局域网）。',
+    addressMasked: '伴侣地址已隐藏',
   },
   en: {
     history: 'Recent samples', historyScope: 'The latest 12 records from this connection, newest first.', backLive: 'Back to status', received: 'Time', missed: 'No sample received',
-    home: 'My computer', link: 'Connect a computer', options: 'Connection settings', local: 'Connect this computer', codeMode: 'Use a pairing code',
+    home: 'My computer', link: 'Connect a computer', options: 'Connection settings', settings: 'Settings', navLabel: 'Panel actions', local: 'Connect this computer', codeMode: 'Use a pairing code',
     localHint: 'Open the NetSight companion on your computer, then use its existing USB or wireless connection.',
     manualHint: 'Enter the HTTPS address and six-digit code shown by the NetSight companion on your computer.',
     address: 'Companion address', code: 'Six-digit code', pair: 'Pair and connect', useLocal: 'Use the connected computer', waiting: 'Connecting…',
@@ -30,9 +43,22 @@ const strings = {
     retry: 'Retry', network: 'Cannot connect. Check that the companion is running and the connection is available.',
     expired: 'Your pairing has expired. Connect this computer again.', invalidCode: 'Check the current pairing code on your computer and try again.',
     limit: 'Too many attempts. Wait a moment and try again with a fresh code.', invalid: 'Enter an HTTPS address, or use the local tunnel.',
-    reduced: 'Reduce transparency', follows: 'Following device settings', stale: 'Showing the last available readings.', metrics: 'System status', cpu: 'Processor', ram: 'Memory', gpu: 'Graphics',
+    reduced: 'Reduce transparency', glass: 'Liquid glass', follows: 'Following device settings', stale: 'Showing the last available readings.', metrics: 'System status', cpu: 'Processor', ram: 'Memory', gpu: 'Graphics',
     unavailable: 'No data', used: 'Used', of: 'of', done: 'Done', change: 'Change computer',
     forget: 'Unpair', confirm: 'Remove the pairing for this computer?', cancel: 'Cancel',
+    scopeTitle: 'Version or permission mismatch',
+    scopeBody: 'The NetSight companion on this computer did not grant the scope needed to read host metrics. Your session is kept. Update the NetSight companion on the computer, then pair again.',
+    scopeForm: 'Companion scope mismatch. Update the NetSight companion on the computer and try again.', repair: 'Pair again',
+    howToConnect: 'How to connect', channelMissing: 'No headset-to-computer channel detected',
+    channelHint: 'Start the NetSight companion on the computer first (default port 9477), open a channel from the headset to the computer with one of the options below, then connect to 127.0.0.1:9477 on this page.',
+    copy: 'Copy', copied: 'Copied',
+    step1: 'Open the NetSight companion on the computer and make sure it is running.',
+    step2: 'Connect the computer and headset over USB, a wireless tunnel, or the same LAN.',
+    step3: 'Choose the local channel on this page, or enter the six-digit code shown by the companion.',
+    commandTunnel: 'Tunnel tool', commandAdb: 'ADB reverse', commandSsh: 'SSH reverse',
+    languageSwitch: '简体中文',
+    offlineNext: 'Open the NetSight companion on the computer and check the headset-to-computer channel (tunnel or LAN).',
+    addressMasked: 'Companion address hidden',
   },
 }
 type Language = keyof typeof strings
@@ -115,6 +141,7 @@ export function ComputerPanel() {
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<Message | null>(null)
   const [confirm, setConfirm] = useState(false)
+  const [scopeMismatch, setScopeMismatch] = useState(false)
   const [history, setHistory] = useState<HostSample[]>([])
   const sample = history.find(entry => entry.data !== null)
   const [offline, setOffline] = useState(false)
@@ -148,24 +175,31 @@ export function ComputerPanel() {
         const result = await readComputer(paired, legacy, controller.signal)
         if (controller.signal.aborted) return
         legacy = result.legacy
-        const received = { data: result.host, time: new Date() }
-        setHistory(current => withHostSample(current, received))
+        setHistory(current => withHostSample(current, makeHostSample(result.host)))
         setOffline(false)
+        setScopeMismatch(false)
         timer = setTimeout(() => void update(paired), 5_000)
       } catch (error) {
         if (controller.signal.aborted) return
-        if (error instanceof HostHttpError && (error.status === 401 || error.status === 403)) {
+        if (error instanceof HostHttpError && error.status === 401) {
           forgetHostSession(paired)
           setAddress(paired.baseUrl)
           setManual(!canUseLocal || paired.baseUrl !== DEFAULT_BRIDGE_URL)
           setHistory([])
+          setScopeMismatch(false)
           setSession(null)
           setPage('pair')
           setFormError('expired')
           return
         }
-        const missed = { data: null, time: new Date() }
-        setHistory(current => withHostSample(current, missed))
+        if (error instanceof HostHttpError && error.status === 403) {
+          // B1/B2 contract: 403 insufficient_scope is a version/permission mismatch,
+          // not an expired pairing. Keep the session and the last readings on screen.
+          setScopeMismatch(true)
+          setOffline(false)
+          return
+        }
+        setHistory(current => withHostSample(current, makeHostSample(null)))
         setOffline(true)
         timer = setTimeout(() => void update(paired), 10_000)
       }
@@ -178,6 +212,29 @@ export function ComputerPanel() {
     setManual(!manual)
     setCode('')
     setFormError(null)
+  }
+
+  function forgetCurrentPairing() {
+    if (!session) return
+    void revokeHostSession(session)
+    forgetHostSession(session)
+    setSession(null)
+    setHistory([])
+    setFormError(null)
+    setScopeMismatch(false)
+    setConfirm(false)
+    setAddress('')
+    setManual(!canUseLocal)
+    setPage('pair')
+  }
+
+  function repairScopeMismatch() {
+    if (!session) return
+    setScopeMismatch(false)
+    setAddress(session.baseUrl)
+    setManual(true)
+    setFormError(null)
+    setPage('pair')
   }
 
   async function connect(event: FormEvent) {
@@ -196,12 +253,14 @@ export function ComputerPanel() {
       setCode('')
       setHistory([])
       setOffline(false)
+      setScopeMismatch(false)
       setSession(paired)
       setAddress(paired.baseUrl)
       setPage('home')
     } catch (error) {
       if (controller.signal.aborted) return
-      if (error instanceof HostHttpError && error.status === 429) setFormError('limit')
+      if (error instanceof HostScopeMismatchError) setFormError('scopeForm')
+      else if (error instanceof HostHttpError && error.status === 429) setFormError('limit')
       else if (manual && error instanceof HostHttpError && [401, 403].includes(error.status)) setFormError('invalidCode')
       else setFormError('network')
     } finally {
@@ -260,6 +319,16 @@ export function ComputerPanel() {
               <p role="alert">{t.network} {sample && t.stale}</p>
               {button(t.retry, () => setRefresh(x => x + 1), true)}
             </div>}
+            {scopeMismatch && session && <div className="scope-card" role="alert">
+              <div className="scope-card-body">
+                <p className="scope-card-title">{t.scopeTitle}</p>
+                <p>{t.scopeBody}</p>
+                <div className="actions">
+                  {button(t.repair, repairScopeMismatch, true)}
+                  {button(t.forget, forgetCurrentPairing)}
+                </div>
+              </div>
+            </div>}
             {sample && <section aria-labelledby="sys-title">
               <div className="section-heading"><h2 id="sys-title">{t.metrics}</h2>{button(t.history, () => setPage('history'))}</div>
               <dl className="metrics">
@@ -294,10 +363,7 @@ export function ComputerPanel() {
           {confirm && session ? <>
             <p>{t.confirm}</p>
             <div className="actions">
-              {button(t.forget, () => {
-                forgetHostSession(session); setSession(null); setHistory([]); setFormError(null)
-                setConfirm(false); setAddress(''); setManual(!canUseLocal); setPage('pair')
-              }, true)}
+              {button(t.forget, forgetCurrentPairing, true)}
               {button(t.cancel, () => setConfirm(false))}
             </div>
           </> : <div className="actions">

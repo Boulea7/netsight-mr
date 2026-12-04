@@ -15,6 +15,7 @@ const json = (value: unknown, status = 200) =>
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   Object.defineProperty(document, 'hidden', { configurable: true, value: false })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -184,15 +185,53 @@ describe('paired computer', () => {
   it('bounds recent records, coalesces an outage and retains the next measured zero', () => {
     const data = parseComputerReadings(payload)
     let history: HostSample[] = []
-    for (let i = 0; i < 15; i++) history = withHostSample(history, { time: new Date(i), data })
+    for (let i = 0; i < 15; i++) history = withHostSample(history, { id: i, time: new Date(i), data })
     expect(history.map(entry => entry.time.getTime())).toEqual(Array.from({ length: 12 }, (_, i) => 14 - i))
-    const missed = withHostSample(history, { time: new Date(16), data: null })
-    expect(withHostSample(missed, { time: new Date(17), data: null })).toBe(missed)
-    const restored = withHostSample(missed, { time: new Date(18), data })
+    const missed = withHostSample(history, { id: 16, time: new Date(16), data: null })
+    expect(withHostSample(missed, { id: 17, time: new Date(17), data: null })).toBe(missed)
+    const restored = withHostSample(missed, { id: 18, time: new Date(18), data })
     expect(restored.slice(0, 3).map(entry => entry.data?.cpu)).toEqual([0, undefined, 0])
     expect(parseComputerReadings({ host: { os: 'windows/amd64', cpu_percent: 0, ram_percent: 0, ram_total_gb: 0 } }).cpu).toBeNull()
     expect(parseComputerReadings({ host: { os: 'windows/amd64', cpu_percent: 0, ram_percent: 27, ram_total_gb: 12 } }).cpu).toBe(0)
     expect(parseComputerReadings({ host: { os: 'windows/amd64', cpu_available: true, cpu_percent: 0, ram_available: false, ram_percent: 0, ram_total_gb: 0 } }))
       .toMatchObject({ cpu: 0, memory: null, totalGB: null })
+  })
+
+  it('keeps the session and readings on a 403 insufficient_scope and routes repair to pairing', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    const fetcher = vi.fn(async () => json({
+      ok: false, error: 'insufficient_scope', required_scope: 'host:read', session_scopes: ['telemetry:read'],
+    }, 403))
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    await screen.findByRole('alert')
+    expect(screen.getByText('版本或权限不匹配')).toBeVisible()
+    expect(screen.getByText(/没有授予读取电脑指标所需的权限/)).toBeVisible()
+    // B1/B2: a scope mismatch must not clear the session or jump to the pairing page.
+    expect(restoreHostSession()).toEqual(session)
+    expect(screen.getByRole('heading', { name: '我的电脑' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: '连接电脑' })).not.toBeInTheDocument()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '重新配对' }))
+    expect(await screen.findByLabelText('伴侣地址')).toHaveValue(origin)
+    expect(screen.queryByText('版本或权限不匹配')).not.toBeInTheDocument()
+  })
+
+  it('calls the revoke route best-effort when unpairing and clears the local session', async () => {
+    saveStoredBridgeSession(origin, session.token)
+    const fetcher = vi.fn(async (url: string) =>
+      String(url).endsWith('/api/v1/pair/revoke') ? json({ ok: true, revoked: true }) : json(payload))
+    vi.stubGlobal('fetch', fetcher)
+    render(<ComputerPanel />)
+    await screen.findByRole('heading', { name: 'Fixture computer' })
+    fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '解除配对' }))
+    fireEvent.click(screen.getByRole('button', { name: '解除配对' }))
+    await waitFor(() => expect(restoreHostSession()).toBeNull())
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith(
+      origin + '/api/v1/pair/revoke',
+      expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ Authorization: 'Bearer fixture-session' }) }),
+    ))
+    expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
   })
 })
