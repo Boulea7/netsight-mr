@@ -100,7 +100,7 @@ class SecureBridgeTokenStoreTest {
     @Test fun persistedOriginThatFailsTheContractIsDroppedWithoutThrowing() {
         val prefs = FakeSharedPreferences()
         // Explicit cleartext to a non-loopback host is rejected by computerOrigin.
-        prefs.values["bridge_base_url"] = "http://192.168.1.20:9477"
+        prefs.values["bridge_base_url"] = "http://lan-companion.example:9477"
         prefs.values["bridge_session_token"] = "bad-origin-token"
         val store = SecureBridgeTokenStore(context = null, prefsOverride = prefs)
 

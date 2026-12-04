@@ -212,13 +212,13 @@ class HostMonitorTest {
         assertEquals("http://127.0.0.1", computerOrigin("127.0.0.1"))
         // Bare remote hosts get https.
         assertEquals("https://desktop.example:9477", computerOrigin("desktop.example:9477"))
-        assertEquals("https://192.168.1.20:9477", computerOrigin("192.168.1.20:9477"))
+        assertEquals("https://198.51.100.20:9477", computerOrigin("198.51.100.20:9477"))
         assertEquals("https://desktop.example", computerOrigin("desktop.example/"))
         // Explicit schemes are honored.
         assertEquals("http://127.0.0.1:9477", computerOrigin("http://127.0.0.1:9477/"))
         assertEquals("https://desktop.example", computerOrigin("https://desktop.example"))
         // Explicit cleartext to a non-loopback host stays rejected (LAN plaintext product decision).
-        assertNull(computerOrigin("http://192.168.1.20:9477"))
+        assertNull(computerOrigin("http://198.51.100.20:9477"))
         assertNull(computerOrigin("http://desktop.example"))
         // Empty input.
         assertNull(computerOrigin("   "))
@@ -249,7 +249,7 @@ class HostMonitorTest {
         val badOrigin = monitor { 200 to "{}" }
         assertEquals(
             ChannelProbeResult.Unreachable(ChannelFailure.InvalidOrigin),
-            badOrigin.probeChannel("http://192.168.1.20:9477"),
+            badOrigin.probeChannel("http://198.51.100.20:9477"),
         )
 
         assertEquals(ChannelFailure.Dns, classifyChannelFailure(java.net.UnknownHostException("x")))
