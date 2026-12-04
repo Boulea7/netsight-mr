@@ -66,6 +66,12 @@ type Envelope struct {
 	Payload   any    `json:"payload"`
 }
 
+// Cache TTLs for host samples and the expensive display enumeration.
+const (
+	hostCacheTTL    = 1500 * time.Millisecond
+	displayCacheTTL = 30 * time.Second
+)
+
 // Collector samples real host telemetry from OS APIs with short TTL caching.
 type Collector struct {
 	engine    *actions.Engine
@@ -74,12 +80,23 @@ type Collector struct {
 	hostname  string
 	hwModel   string
 
+	// mu protects only the cache fields below (cachedHost/lastSample and the
+	// display cache). It is never held across the sampling fan-out (T16/M3).
 	mu            sync.Mutex
 	lastSample    time.Time
 	cachedHost    HostTelemetry
-	cpu           cpuSampler
 	lastDisplayAt time.Time
 	cachedDisplay []adapters.DisplaySummary
+
+	// sampleMu coalesces concurrent cache misses so a single fan-out (including
+	// subprocess probes) serves all waiters.
+	sampleMu sync.Mutex
+
+	cpu cpuSampler
+
+	// sampleFn is the sampling fan-out; tests replace it with a deterministic
+	// fake. Nil means the real sampleRealHost implementation.
+	sampleFn func(now time.Time, displays []adapters.DisplaySummary) HostTelemetry
 }
 
 // NewCollector builds a live-only host telemetry collector wired to the Signal Action engine.
@@ -102,32 +119,50 @@ func NewCollector(engine *actions.Engine, nowFn func() time.Time) *Collector {
 }
 
 // SampleHost returns real OS-sampled host metrics (zero synthetic/demo waveforms).
+//
+// Locking model (T16/M3): c.mu guards only the TTL cache read/write and is held
+// for microseconds. The expensive sampling fan-out (seven concurrent probes,
+// including system_profiler with a 1200ms timeout) runs with no Collector lock
+// held. Concurrent cache misses are coalesced by sampleMu plus a double-checked
+// cache, so N simultaneous pollers trigger one fan-out and share its result.
+// lastSample is stamped when sampling completes, so the TTL covers the fresh
+// sample rather than the start of the (possibly slow) probe.
 func (c *Collector) SampleHost() HostTelemetry {
-	now := c.now()
-
-	c.mu.Lock()
-	if !c.lastSample.IsZero() && now.Sub(c.lastSample) < 1500*time.Millisecond {
-		h := c.cachedHost
-		c.mu.Unlock()
+	if h, ok := c.cachedHostIfFresh(c.now()); ok {
 		return h
 	}
-	needDisplays := c.lastDisplayAt.IsZero() || now.Sub(c.lastDisplayAt) > 30*time.Second
-	cachedDisp := c.cachedDisplay
 
+	c.sampleMu.Lock()
+	defer c.sampleMu.Unlock()
+
+	// Another goroutine may have completed the miss while we waited.
+	now := c.now()
+	if h, ok := c.cachedHostIfFresh(now); ok {
+		return h
+	}
+
+	needDisplays, cachedDisp := c.displayCacheSnapshot(now)
 	displays := cachedDisp
 	if needDisplays {
+		// Subprocess enumeration runs outside any Collector lock.
 		if d := sampleDisplays(); len(d) > 0 {
 			displays = d
 		}
 	}
 
-	// Serialize counter reads and cache updates so concurrent clients share one interval.
-	h := c.sampleRealHost(now, displays)
+	sample := c.sampleFn
+	if sample == nil {
+		sample = c.sampleRealHost
+	}
+	h := sample(now, displays)
+
+	completedAt := c.now()
+	c.mu.Lock()
 	c.cachedHost = h
-	c.lastSample = now
+	c.lastSample = completedAt
 	if needDisplays {
 		c.cachedDisplay = displays
-		c.lastDisplayAt = now
+		c.lastDisplayAt = completedAt
 	}
 	c.mu.Unlock()
 
@@ -146,6 +181,25 @@ func (c *Collector) SampleHost() HostTelemetry {
 		c.engine.UpdateDeviceState("local-host", "online", state, metrics)
 	}
 	return h
+}
+
+// cachedHostIfFresh returns the cached host when it is within hostCacheTTL.
+func (c *Collector) cachedHostIfFresh(now time.Time) (HostTelemetry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lastSample.IsZero() || now.Sub(c.lastSample) >= hostCacheTTL {
+		return HostTelemetry{}, false
+	}
+	return c.cachedHost, true
+}
+
+// displayCacheSnapshot reports whether display enumeration is due and returns
+// the cached display list under the cache lock.
+func (c *Collector) displayCacheSnapshot(now time.Time) (bool, []adapters.DisplaySummary) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	need := c.lastDisplayAt.IsZero() || now.Sub(c.lastDisplayAt) > displayCacheTTL
+	return need, c.cachedDisplay
 }
 
 // hostEngineMetrics maps a sampled host frame into the engine device metrics map.
