@@ -214,6 +214,16 @@ func (m *Manager) AutoClaimLoopback(clientName, platform string, hostOnly bool) 
 }
 
 func (m *Manager) mintSessionLocked(now time.Time, clientName, platform string, hostOnly bool) (*Session, error) {
+	if strings.TrimSpace(clientName) == "" {
+		clientName = "netsight-client"
+	}
+	if strings.TrimSpace(platform) == "" {
+		platform = "unknown"
+	}
+	// Re-pairing from the same device identity replaces its previous session so a
+	// stale long-lived token cannot linger after the user pairs again (B3/T01).
+	m.revokeIdentitySessionsLocked(clientName, platform)
+
 	tok, err := randomToken("nsb_", 32)
 	if err != nil {
 		return nil, err
@@ -221,12 +231,6 @@ func (m *Manager) mintSessionLocked(now time.Time, clientName, platform string, 
 	sessID, err := randomToken("sess_", 12)
 	if err != nil {
 		return nil, err
-	}
-	if strings.TrimSpace(clientName) == "" {
-		clientName = "netsight-client"
-	}
-	if strings.TrimSpace(platform) == "" {
-		platform = "unknown"
 	}
 	scopes := append([]string(nil), DefaultScopes...)
 	if hostOnly {
@@ -269,10 +273,7 @@ func (m *Manager) ValidateToken(token string) (*Session, bool) {
 		return nil, false
 	}
 	if m.now().After(sess.ExpiresAt) {
-		delete(m.sessions, token)
-		if m.store != nil {
-			_ = m.store.DeleteSession(token)
-		}
+		m.revokeTokenLocked(token)
 		return nil, false
 	}
 	return sess, true
@@ -295,9 +296,27 @@ func (s *Session) HasScope(scope string) bool {
 func (m *Manager) RevokeToken(token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.revokeTokenLocked(token)
+}
+
+// revokeTokenLocked deletes one token from memory and the persisted session store.
+// Caller must hold m.mu.
+func (m *Manager) revokeTokenLocked(token string) {
 	delete(m.sessions, token)
 	if m.store != nil {
 		_ = m.store.DeleteSession(token)
+	}
+}
+
+// revokeIdentitySessionsLocked invalidates every active session bound to the same
+// normalized client identity (client_name + platform). Re-pairing from one device
+// replaces the previous session instead of accumulating valid long-lived tokens.
+// Caller must hold m.mu.
+func (m *Manager) revokeIdentitySessionsLocked(clientName, platform string) {
+	for tok, sess := range m.sessions {
+		if sess.ClientName == clientName && sess.Platform == platform {
+			m.revokeTokenLocked(tok)
+		}
 	}
 }
 

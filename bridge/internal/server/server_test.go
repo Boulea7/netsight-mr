@@ -157,7 +157,8 @@ func TestHealthLiveOnlyLoopbackAutoPairAndCORS(t *testing.T) {
 		t.Fatalf("SECURITY VIOLATION: health exposed demo_pair_code")
 	}
 
-	// 2. POST /api/v1/pair/auto succeeds over loopback 127.0.0.1
+	// 2. POST /api/v1/pair/auto succeeds over loopback 127.0.0.1.
+	// T01 contract: omitting host_only now defaults to the fail-closed host:read panel scope.
 	autoResp := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{
 		"client_name": "PICO Space Pro",
 		"platform":    "pico-os-6",
@@ -172,8 +173,36 @@ func TestHealthLiveOnlyLoopbackAutoPairAndCORS(t *testing.T) {
 	}
 	_ = json.NewDecoder(autoResp.Body).Decode(&autoClaimed)
 	_ = autoResp.Body.Close()
-	if autoClaimed.Token == "" || !autoClaimed.AutoPaired || len(autoClaimed.Scopes) != 4 {
-		t.Fatalf("unexpected auto-pair response: %+v", autoClaimed)
+	if autoClaimed.Token == "" || !autoClaimed.AutoPaired || len(autoClaimed.Scopes) != 1 ||
+		autoClaimed.Scopes[0] != pairing.HostReadScope {
+		t.Fatalf("auto-pair without host_only must default to host:read only, got %+v", autoClaimed)
+	}
+
+	// Explicit host_only:false still grants the legacy full scope set for the old shell.
+	fullAutoResp := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{
+		"client_name": "Legacy Shell",
+		"platform":    "webspatial",
+		"host_only":   false,
+	})
+	var fullAuto struct {
+		Scopes []string `json:"scopes"`
+	}
+	if fullAutoResp.StatusCode != http.StatusOK || json.NewDecoder(fullAutoResp.Body).Decode(&fullAuto) != nil {
+		t.Fatalf("explicit host_only:false auto-pair failed: %d", fullAutoResp.StatusCode)
+	}
+	_ = fullAutoResp.Body.Close()
+	if len(fullAuto.Scopes) != 4 {
+		t.Fatalf("explicit host_only:false must keep the four legacy scopes, got %+v", fullAuto.Scopes)
+	}
+
+	// Malformed auto-pair JSON must be rejected with 400 instead of issuing a default session.
+	badAuto, err := http.Post(h.ts.URL+"/api/v1/pair/auto", "application/json", strings.NewReader(`{"client_name":"broken",`))
+	if err != nil {
+		t.Fatalf("malformed auto-pair POST failed: %v", err)
+	}
+	_ = badAuto.Body.Close()
+	if badAuto.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed auto-pair JSON: want 400, got %d", badAuto.StatusCode)
 	}
 
 	// 3. POST /api/v1/pair/auto MUST reject non-loopback RemoteAddr with 403 loopback_required!
@@ -330,8 +359,12 @@ func TestSecurityBoundaryTier3ConfirmAnchorsAndHubs(t *testing.T) {
 func TestWebSocketTelemetryAndRealMJPEGEndToEnd(t *testing.T) {
 	h := newTestHarness(t)
 
-	// Pair via loopback auto-pair
-	pairResp := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{"client_name": "test"})
+	// Pair via loopback auto-pair. This legacy multi-protocol E2E exercises WS,
+	// actions and MJPEG, so it explicitly opts into the full legacy scope set.
+	pairResp := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{
+		"client_name": "test",
+		"host_only":   false,
+	})
 	var claimed struct {
 		Token string `json:"token"`
 	}

@@ -72,6 +72,8 @@ func New(deps Dependencies) *Server {
 	mux.HandleFunc("/api/v1/health", s.handleHealth)
 	mux.HandleFunc("/api/v1/pair/claim", s.handlePairClaim)
 	mux.HandleFunc("/api/v1/pair/auto", s.handlePairAuto)
+	// Revoke is authenticated: a client revokes the very Bearer session it presents.
+	mux.HandleFunc("/api/v1/pair/revoke", s.requireAuth("", s.handlePairRevoke))
 
 	// Authenticated REST, Discovery, Protocol Hubs, Anchors & Video endpoints
 	mux.HandleFunc("/api/v1/host", s.requireAuth(pairing.HostReadScope, s.handleHost))
@@ -139,9 +141,11 @@ func (s *Server) requireAuth(scope string, next http.HandlerFunc) http.HandlerFu
 		legacyHostRead := scope == pairing.HostReadScope && sess.HasScope("telemetry:read")
 		if scope != "" && !sess.HasScope(scope) && !legacyHostRead {
 			writeJSON(w, http.StatusForbidden, map[string]any{
-				"ok":      false,
-				"error":   "insufficient_scope",
-				"message": "session lacks required scope: " + scope,
+				"ok":             false,
+				"error":          "insufficient_scope",
+				"message":        "session lacks required scope: " + scope,
+				"required_scope": scope,
+				"session_scopes": sess.Scopes,
 			})
 			return
 		}
@@ -209,10 +213,23 @@ func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ClientName string `json:"client_name"`
 		Platform   string `json:"platform"`
-		HostOnly   bool   `json:"host_only"`
+		// HostOnly is a pointer so an omitted field defaults to true (fail-closed
+		// panel scope); only an explicit false opts into the legacy full scope set.
+		HostOnly *bool `json:"host_only"`
 	}
-	_ = decodeJSONBody(r, &req)
-	sess, err := s.deps.Pairing.AutoClaimLoopback(req.ClientName, req.Platform, req.HostOnly)
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"ok":      false,
+			"error":   "invalid_json",
+			"message": "request body must be a JSON object with optional client_name, platform and host_only",
+		})
+		return
+	}
+	hostOnly := true
+	if req.HostOnly != nil {
+		hostOnly = *req.HostOnly
+	}
+	sess, err := s.deps.Pairing.AutoClaimLoopback(req.ClientName, req.Platform, hostOnly)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
 			"ok":      false,
@@ -228,6 +245,32 @@ func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request) {
 		"session_id":  sess.ID,
 		"mode":        "live",
 		"auto_paired": true,
+	})
+}
+
+// handlePairRevoke invalidates the Bearer session presented by the client.
+// Revocation is self-service only: a client can never revoke another session by
+// naming a token in the body. Clients call this best-effort before clearing their
+// local pairing state (B3/T01).
+func (s *Server) handlePairRevoke(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	sess := sessionFromContext(r.Context())
+	if sess == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"ok":      false,
+			"error":   "unauthorized",
+			"message": "valid Bearer session token required to revoke",
+		})
+		return
+	}
+	s.deps.Pairing.RevokeToken(sess.Token)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"revoked":    true,
+		"session_id": sess.ID,
 	})
 }
 
