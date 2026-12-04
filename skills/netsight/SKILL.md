@@ -13,7 +13,7 @@ Use this skill to take a user from a fresh checkout of `netsight-mr` to a **live
 
 1. **Zero Secret Leaks:** Never print, log, echo, or commit bearer tokens, Home Assistant LLATs, 32-hex Mi Home `miIO` tokens, ONVIF camera passwords, TV client keys, or personal LAN IPs into chat output, repo files, or screenshots. Pass secrets via environment variables; `netdeck-bridge` persists them in `~/.config/netsight-bridge/credentials.json` (`chmod 0600`) and redacts them from `GET /api/v1/hubs`.
 2. **Explicit Confirmation for Tier-3 & Device Writes:** Always ask the user for explicit approval before executing Tier-3 System/Destructive actions (`lock-screen`, door locks, TV power off, ADB reboot, or custom SSH commands) or modifying physical smart-home state.
-3. **Zero Toy Fallbacks:** NetSight MR v0.2.0 is 100% live-only. Never invoke legacy mock flags or synthetic grid modes (none exist). If a device has no real video feed or requires credentials, report its truthful `onboarding_status` (`LIVE_READY`, `PAIRING_REQUIRED`, or `CONFIGURED`).
+3. **Zero Toy Fallbacks:** NetSight MR v0.3.2 is 100% live-only. Never invoke legacy mock flags or synthetic grid modes (none exist). If a device has no real video feed or requires credentials, report its truthful `onboarding_status` (`LIVE_READY`, `PAIRING_REQUIRED`, or `CONFIGURED`).
 4. **Preserve Wireless Space Pro Tunnels:** When running `adb`, check `adb devices -l` first and pass `-s <serial>` if multiple transports are active. Prefer `spacepro netdeck tunnel` / `ssh -R` or wireless TCP ADB over overwriting active wireless reverse ports. Never run `rm -rf`.
 
 ---

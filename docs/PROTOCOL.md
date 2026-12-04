@@ -1,9 +1,9 @@
 # NetSight MR — `netdeck-bridge` Wire Protocol & Adapter Specification
 
-**Protocol Version:** `0.2.0` (current release line). The v0.3.0 iteration (tasks T01/T13/T14, implemented on the A partition branch `claude/ns-xr-A` commits `cc46436`/`2adc745`/`6e48438`, merged at integration) adds `POST /api/v1/pair/revoke`, `POST /api/v1/pair/ticket`, the `403 insufficient_scope` error body, short-lived one-time `?ticket=` media/WS auth, security headers, CORS origin allowlist, the loopback listen default and masked pairing-code logs; this document marks those sections as **v0.3**.
+**Protocol Version:** `0.3.2` (current iteration line; aligned with the bridge `ServiceVersion` in `bridge/internal/server/server.go` and the Android `versionName` in `android/app/build.gradle.kts`, locked by `internal/server/version_test.go`). The v0.3 iteration landed on the integration branch `claude/ns-xr-iterate` by merging zones A–E: `POST /api/v1/pair/revoke`, `POST /api/v1/pair/ticket`, `GET /api/v1/pair/code` (loopback code view), the `403 insufficient_scope` error body, short-lived one-time `?ticket=` media/WS auth, per-source rate-limit buckets with code rotation, security headers, CORS origin allowlist, the loopback listen default, masked pairing-code logs, null-for-unavailable telemetry and Windows protected-DACL state files. Sections below mark these as **v0.3**.
 **Default Port:** `:9477` (v0.3 default bind is `127.0.0.1:9477`; pass `-listen :9477` for explicit LAN exposure)  
-**mDNS Service Type:** `_netsight._tcp` (RFC 6762 / 6763 DNS-SD, TXT keys: `version=0.2.0`, `mode=live`, `api=/api/v1`, `ws=/ws/telemetry`; mDNS is only advertised when the bridge listens on a non-loopback address)  
-**Persistent State Directory:** `~/.config/netsight-bridge/` (`0700` dir, `0600` JSON files; override with `--state-dir` or `NETSIGHT_STATE_DIR`)  
+**mDNS Service Type:** `_netsight._tcp` (RFC 6762 / 6763 DNS-SD, TXT keys: `version=0.3.2`, `mode=live`, `api=/api/v1`, `ws=/ws/telemetry`; mDNS is only advertised when the bridge listens on a non-loopback address)  
+**Persistent State Directory:** `~/.config/netsight-bridge/` (`0700` dir, `0600` JSON files on macOS/Linux; on Windows `%USERPROFILE%\.config\netsight-bridge` is protected by a DACL granting full control only to the account running the bridge; override with `--state-dir` or `NETSIGHT_STATE_DIR`; keep it out of cloud-synced folders — see the State directory privacy note in section 2)  
 **Security Boundary:** Strict loopback-only 1-tap auto-pair (`127.0.0.1` / `::1`, loopback + loopback/empty Origin) OR rate-limited (per source IP) 6-digit LAN pairing code → scoped Bearer session token; v0.3 auto-pair defaults to the narrow `host:read` scope (`host_only` omitted = true, fail-closed); YAML allowlist enforcement; `0600` local credential storage (never echoed in `GET`); Tier-3 single-use `confirm_token` (`hold_ms: 1500` Hold-to-Breach); clients revoke their own session via `POST /api/v1/pair/revoke` before clearing local pairing.
 
 > All IPv4 examples below use RFC 5737 documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), `127.0.0.1`, or `.local` hostnames.
@@ -21,8 +21,11 @@ netdeck-bridge [flags]
   --config string              Optional path to YAML allowlist/config file
   --state-dir string           Directory for chmod 0600 credentials, anchors & sessions
                                (default ~/.config/netsight-bridge or $NETSIGHT_STATE_DIR)
-  --pair-code string           Optional explicit 6-digit pairing code (default: random ephemeral;
-                               the startup log masks the code, e.g. 48****)
+  --pair-code string           Optional explicit 6-digit pairing code. Without this flag the
+                               bridge mints a random ephemeral code (600s TTL) and rotates it
+                               automatically before expiry (30s check, 60s lead). An explicit
+                               --pair-code is fixed for the whole process lifetime and is not
+                               blocked by the TTL; the startup log always masks the code (******)
   --capture-input string       macOS AVFoundation video capture input (default "Capture screen 0:none")
   --flv-url string             Optional OBS HTTP-FLV or MJPEG relay source URL
   --flv-device string          Device ID bound to --flv-url relay frames (default "local-host")
@@ -59,6 +62,8 @@ Issued session scopes:
 
 Active sessions persist across bridge restarts in `~/.config/netsight-bridge/sessions.json` (`0600`, default TTL `604800s` / 7 days).
 
+**State directory privacy (v0.3, T18).** The state directory (`~/.config/netsight-bridge/`, on Windows `%USERPROFILE%\.config\netsight-bridge`) stores pairing session tokens (`sessions.json`), paired hub/device credentials (`credentials.json`), discovered-device snapshots and spatial anchors as JSON. On macOS/Linux the directory is mode `0700` and every file is mode `0600`; on Windows the bridge sets a protected DACL granting full control only to the Windows account running it (verified with `icacls`; the DACL is encoded in `bridge/internal/store/store_acl.go` and applied by `store_windows.go`). Do not place this directory inside a cloud-synced folder (OneDrive, Dropbox, iCloud Drive, …), a shared/network drive, or a backup set that syncs to other accounts: the DACL limits other local users but sync agents run as the same user and can upload the secrets. Override the location with `--state-dir` or `NETSIGHT_STATE_DIR`.
+
 ### Authentication error contract (v0.3, T01/B1/B2)
 
 Clients must distinguish credential failure from scope mismatch instead of treating every 4xx as “pairing expired”:
@@ -88,7 +93,7 @@ Clients must distinguish credential failure from scope mismatch instead of treat
 - **`POST /api/v1/pair/ticket`** (authenticated) — mints a short-lived, single-use ticket inheriting the caller’s scopes for header-less media/WS URLs. Response `200`:
   ```json
   { "ok": true, "ticket": "<one-time-ticket>", "session_id": "sess_...",
-    "expires_at": "2026-12-04T12:00:05Z", "ttl_seconds": 30,
+    "expires_at": "2026-12-04T12:01:00Z", "ttl_seconds": 60,
     "usage": "append ?ticket=<ticket> to the /ws/telemetry or /stream/<id>.mjpeg URL; single use" }
   ```
   Tickets are consumed once and expire shortly after minting; they never replace the Bearer header for normal JSON APIs.
@@ -110,7 +115,7 @@ Reports bridge availability, truthful device readiness counts, and whether loopb
   "status": "ok",
   "ok": true,
   "service": "netdeck-bridge",
-  "version": "0.2.0",
+  "version": "0.3.2",
   "mode": "live",
   "pair_required": true,
   "auto_pair_available": true,
@@ -182,6 +187,12 @@ Response (`200 OK`):
 ```
 
 Errors: `400 invalid_json` | `401 invalid_pairing_code` | `401 pairing_code_expired` | `429 rate_limited`. A valid token lacking the scope for a route returns `403 insufficient_scope` with the body contract above.
+
+### Pairing rate limits, code lifecycle and local code view (v0.3, T17)
+
+- **Per-source failure buckets.** Failed claim attempts are counted by the direct peer IP (`r.RemoteAddr` with port stripped; `X-Forwarded-For` is not trusted because the bridge sits behind no controlled proxy). Each source may make at most `MaxFailedTries` (default **12**) failures per `FailWindow` (default **60s**, sliding); once exceeded, every claim from that source — even with the correct code — returns `429 {"ok":false,"error":"rate_limited",...}` until the window slides. A global backstop `GlobalMaxFailedTries` (default **60** per window across all sources) prevents unbounded bucket growth; when it triggers, all sources receive 429. The old single global bucket (one LAN peer locking out every source) is gone. Panels treat 429 as transient: show “too many attempts, try again later” and keep the current session/input; 429 never clears the local session.
+- **Code lifecycle.** A random ephemeral code has a 600s TTL; the manager rotates it automatically every 30s when the current code is within 60s of expiry, and the previous code immediately becomes invalid. An explicit `--pair-code` is a **fixed** code: its expiry is zero-valued, claim skips the TTL check, and it stays valid for the process lifetime (and across restarts when the same flag is supplied). All startup/rotation log lines print the code masked as `******`.
+- **`GET /api/v1/pair/code`** (new, loopback only) — returns the current code to an operator on the companion machine: `200 {"ok":true,"code":"<6-digit>","fixed":true}` (ephemeral codes also include `expires_at`). It applies the same loopback + Origin double check as `/pair/auto` (non-loopback or a cross-origin browser Origin → `403 loopback_required`; loopback with no Origin, e.g. curl, is allowed). It is not rate-limited and does not mint a session; LAN clients still receive the code verbally or from the operator's screen.
 
 ---
 
