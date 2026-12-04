@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "capture:demo": "node scripts/capture-demo.mjs"
+    "shots:fixtures": "node ../scripts/iterate_panel_shots.mjs"
   },
   "dependencies": {
     "@webspatial/core-sdk": "^2.0.0",
