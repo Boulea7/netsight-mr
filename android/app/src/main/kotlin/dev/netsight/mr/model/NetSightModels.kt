@@ -6,9 +6,12 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * Dual aesthetic switcher:
- * - CYBER_OPTICS: Translucent obsidian Kiroshi Optics glass + amber/cyan tactical HUD.
- * - CTOS_MINIMAL: Crisp frost ctOS Cloud Crystal + high-contrast signal blue HUD.
+ * Dual aesthetic switcher used by the legacy HUD stack (the read-only ComputerPanel has its own
+ * panel tokens in ui/PanelTokens.kt):
+ * - CYBER_OPTICS: translucent dark Cyber Optics glass + amber/cyan tactical HUD.
+ * - the frost theme entry (legacy identifier CTOS_MINIMAL) is being renamed to METRO_FROST under
+ *   the T08 IP rename; the coordinated reference migration is tracked in
+ *   docs/iterate/contracts/B-T08.md.
  */
 enum class NetSightThemeMode {
     CYBER_OPTICS,
@@ -77,7 +80,7 @@ enum class DeviceKind(
     SMART_NODE("smart_node", "Smart Home", "智能家居", "IOT"),
     CAMERA("camera", "CCTV / Camera", "监控摄像头", "CAM"),
     COMPUTE("compute", "Compute / SSH", "算力节点", "SSH"),
-    GAZEDROP_PEER("gazedrop_peer", "GazeDrop Peer", "三体投送节点", "GZD");
+    GAZEDROP_PEER("gazedrop_peer", "GazeDrop Peer", "Agent 胶囊节点", "GZD");
 
     fun displayLabel(lang: AppLanguage): String =
         if (lang == AppLanguage.ZH_CN) displayLabelZh else displayLabelEn
@@ -319,7 +322,7 @@ data class DeviceNode(
             streamUrl.isNotBlank()
 
     /**
-     * Enables seamless Kiroshi handoff from a scanned workstation/Mac/headset/GazeDrop peer
+     * Enables seamless Cyber Optics handoff from a scanned workstation/Mac/headset/GazeDrop peer
      * straight into GazeDrop XR (`gazedrop://beam?...`).
      */
     val canHandOffToGazeDrop: Boolean
