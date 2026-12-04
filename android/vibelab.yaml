@@ -1,51 +1,109 @@
-# PICO Vibe Lab / PICO Store publishing configuration for NetSight MR on PICO Space Pro.
-# Validate and publish with `pico-release-cli` (or `pico-cli tool exec pico-release`).
+# =============================================================================
+# NetSight MR — PICO Vibe Lab / PICO Store publishing manifest
+# -----------------------------------------------------------------------------
+# Read by the official `@picoxr/pico-release-cli-cn` (vibelab.yaml) and by the
+# team checker `tools/vibelab_check.py` (stdlib; rules baseline 2026-12-04).
+# Run the checker with the Gradle root as the path (this directory, android/):
+#   python3 -I <vibelab-starter>/tools/vibelab_check.py android
+# The official CLI strips the team-extension keys (build.working_dir, command,
+# apk_path, abi, min/compile/target_sdk, page_size_kb and the whole `spatial`
+# section); they are consumed by CI and the checker only.
+#
+# Naming note (T08/U3): the product's third-party-derived legacy theme words
+# are being replaced with the original candidate names Cyber Optics /
+# Metro Frost per docs/IP_RENAME_MAP.md; the final display name awaits user
+# confirmation. This manifest describes the current paired-computer panel entry.
+# =============================================================================
 
 app:
   name: NetSight MR
   slogan: A shared-space system monitor for your paired computer.
+  # First line keeps the Space Program contest prefix per team convention
+  # (the exact prefix wording is not yet verbatim-confirmed by the official
+  # form/FAQ; re-check before submission). Body describes the current entry:
+  # the light sage/forest-green ComputerPanel, not the archived legacy HUD.
   description: >-
-    View CPU, memory and available GPU readings from your paired NetSight companion
-    in a quiet PICO spatial window. The panel restores an existing pairing, marks
-    stale readings during a disconnection and supports Chinese and English.
+    【PICO Space Program 参赛作品】
+    View CPU, memory and available GPU readings from your paired NetSight
+    companion in a quiet PICO spatial window. The panel restores an existing
+    pairing, keeps the last readings during a disconnection, shows the most
+    recent 12 samples with one-decimal precision, includes a headset network
+    diagnostic (Wi-Fi link details and a 1 MiB reachability sample), and
+    supports Chinese and English. The app talks only to the companion bridge
+    you run on your own computer over USB, a reverse tunnel or your LAN; it
+    has no cloud service, accounts, ads or analytics, and never uses the
+    headset camera or microphone. See PRIVACY.md for the bilingual policy.
+  # CLI yaml route: after dedup exactly ONE official preset key is allowed
+  # (checker enforces the 11-key vocabulary). The web form may additionally
+  # use up to 10 custom dictionary tags (<=10 chars each).
   tags:
     - vibelab_server_vibe_app_tag_productivity
-    - vibelab_server_vibe_app_tag_utilities
   category: application
-  icon: app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png
-  videos: []
+  icon: app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png  # 1024x1024 PNG <=4 MiB (checker PASS)
+  # Store media are produced by T28/T33 from real PICO captures (no rendered
+  # stand-ins for screenshots). Paths are relative to this Gradle root (android/).
+  landscape: assets/store/landscape-2560x1440.jpg   # 2560x1440 JPG; form <=2 MiB, checker <=5 MiB (T28)
+  detail_images:                                     # 1-7 images, each 2560x1440 <=5 MiB (T28/T33)
+    - assets/store/detail-home-2560x1440.jpg
+    - assets/store/detail-history-2560x1440.jpg
+    - assets/store/detail-settings-2560x1440.jpg
+  videos: []                                         # <=3 {file, cover}; clean v0.3 video from T33/T29
 
 version:
-  name: V0.2.0
+  # Aligned with android/app/build.gradle.kts versionName (versionCode 5).
+  # The bridge ServiceVersion constant is aligned separately by T19/integration.
+  name: "0.3.2"
   notes: >-
-    The native client now opens directly to the paired computer. New companion
-    versions issue a host-only session. Existing v0.2 companions remain compatible.
+    The native client opens directly to the paired computer panel: CPU, memory
+    and available GPU readings with stale-state handling, the latest 12 samples
+    at companion-reported precision, Chinese/English UI, and a headset network
+    diagnostic for Wi-Fi association and link details. New companion builds
+    grant the panel only host:read access through GET /api/v1/host; older v0.2
+    companions remain compatible. This release also adds the bilingual privacy
+    policy (PRIVACY.md), the conditional release signing switch and the Vibe Lab
+    manifest contract fixes.
 
 build:
   repo_url: https://github.com/Boulea7/netsight-mr
   repo_visibility: public
   tech_stack: android_spatial
-  ai_tool: Antigravity
-  ai_model: gemini-4-neon-xhigh
+  # Truthful toolchain for this iterate branch (Claude multi-agent workflow;
+  # sibling Boulea7 repos use the same declaration). Confirm at submission
+  # (T30/U9) against the final build toolchain.
+  ai_tool: "Claude Code"
+  ai_model: "Claude（haiku/sonnet/opus 多代理混合）"
+  features:
+    # Only enum keys from the checker vocabulary. The planar ComputerPanel is
+    # the single launcher window container; controller support is baseline and
+    # the PICO Spatial SDK hand/eye providers are used by the spatial layer.
+    # Real-device verification of gaze/hand paths is tracked in T06/T32 (F).
+    - hand_tracking
+    - mixed_reality
+    - controller_support
+  teammates: []
+
+  # ---- Team CI/checker extensions (official pico-release-cli ignores them) ----
   working_dir: "."
   command: "./gradlew assembleRelease"
-  apk_path: "app/build/outputs/apk/release/app-release.apk"
+  # Default (cloud/CI/plain build) attaches no signing config and emits the
+  # unsigned APK; local headset side-loading uses
+  #   ./gradlew assembleRelease -Pvibelab.localDebugSigning=true
+  apk_path: "app/build/outputs/apk/release/app-release-unsigned.apk"
   abi:
     - "arm64-v8a"
   min_sdk: 32
   compile_sdk: 35
   target_sdk: 35
   page_size_kb: 16
-  features:
-    - hand_tracking
-    - mixed_reality
-    - controller_support
-  teammates: []
 
 spatial:
   sdk: "com.pico.spatial:bom:6.3.4"
-  containers:
-    - id: "NetSightOpticsDeck"
-      form: "planar"
   icon_spec: "PXRC-Package-R1001"
   experimental_api: true
+  containers:
+    # Matches the LaunchActivity meta-data pico.spatial.windowcontainer.id in
+    # AndroidManifest.xml (D-owned). T07 route B may rename/remove the legacy
+    # deck id when the old HUD stack is deleted; D/integration must update the
+    # Manifest meta-data and this entry together (see docs/iterate/contracts).
+    - id: "NetSightOpticsDeck"
+      form: "planar"
