@@ -203,4 +203,58 @@ class HostMonitorTest {
         assertNull(HostMonitor.parseErrorCode("not json"))
         assertNull(HostMonitor.parseErrorCode("""{"message":"boom"}"""))
     }
+
+    @Test fun originSchemeTableInfersHttpForLoopbackAndHttpsForRemote() {
+        // Bare loopback tokens get cleartext http (the reverse-tunnel channel).
+        assertEquals("http://127.0.0.1:9477", computerOrigin("127.0.0.1:9477"))
+        assertEquals("http://localhost:9477", computerOrigin("localhost:9477"))
+        assertEquals("http://[::1]:9477", computerOrigin("[::1]:9477"))
+        assertEquals("http://127.0.0.1", computerOrigin("127.0.0.1"))
+        // Bare remote hosts get https.
+        assertEquals("https://desktop.example:9477", computerOrigin("desktop.example:9477"))
+        assertEquals("https://192.168.1.20:9477", computerOrigin("192.168.1.20:9477"))
+        assertEquals("https://desktop.example", computerOrigin("desktop.example/"))
+        // Explicit schemes are honored.
+        assertEquals("http://127.0.0.1:9477", computerOrigin("http://127.0.0.1:9477/"))
+        assertEquals("https://desktop.example", computerOrigin("https://desktop.example"))
+        // Explicit cleartext to a non-loopback host stays rejected (LAN plaintext product decision).
+        assertNull(computerOrigin("http://192.168.1.20:9477"))
+        assertNull(computerOrigin("http://desktop.example"))
+        // Empty input.
+        assertNull(computerOrigin("   "))
+        // Scheme inference helper itself.
+        assertEquals("http", inferredScheme("127.0.0.1:9477"))
+        assertEquals("http", inferredScheme("[::1]:9477"))
+        assertEquals("https", inferredScheme("desktop.example:9477"))
+    }
+
+    @Test fun channelProbeReportsReachableHealthAndClassifiesFailures() = runBlocking {
+        val ok = monitor { request ->
+            assertEquals("/api/v1/health", request.url.encodedPath)
+            200 to """{"status":"ok","version":"0.3.0"}"""
+        }
+        assertEquals(ChannelProbeResult.Reachable, ok.probeChannel("http://127.0.0.1:9477"))
+
+        val refused = monitor { throw java.io.IOException("connect failed") }
+        val result = refused.probeChannel("http://127.0.0.1:9477")
+        assertTrue(result is ChannelProbeResult.Unreachable)
+        assertEquals(ChannelFailure.Connect, (result as ChannelProbeResult.Unreachable).reason)
+
+        val httpError = monitor { 503 to "{}" }
+        assertEquals(
+            ChannelProbeResult.Unreachable(ChannelFailure.Http),
+            httpError.probeChannel("http://127.0.0.1:9477"),
+        )
+
+        val badOrigin = monitor { 200 to "{}" }
+        assertEquals(
+            ChannelProbeResult.Unreachable(ChannelFailure.InvalidOrigin),
+            badOrigin.probeChannel("http://192.168.1.20:9477"),
+        )
+
+        assertEquals(ChannelFailure.Dns, classifyChannelFailure(java.net.UnknownHostException("x")))
+        assertEquals(ChannelFailure.Tls, classifyChannelFailure(javax.net.ssl.SSLException("x")))
+        assertEquals(ChannelFailure.Timeout, classifyChannelFailure(java.net.SocketTimeoutException("x")))
+        assertEquals(ChannelFailure.Connect, classifyChannelFailure(java.io.IOException("reset")))
+    }
 }

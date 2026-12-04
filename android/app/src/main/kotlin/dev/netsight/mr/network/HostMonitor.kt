@@ -70,14 +70,56 @@ data class ComputerReadings(
     }
 }
 
+private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1")
+
+/**
+ * Normalizes a user-typed companion address into a strict origin (T05 scheme table):
+ * - a bare loopback host (with optional port) is inferred as `http` — the supported reverse-tunnel
+ *   channel, and the only cleartext domains allowed by network_security_config.xml;
+ * - any other bare host is inferred as `https`;
+ * - an explicit scheme is honored, but cleartext `http` to a non-loopback host is rejected.
+ *   Product decision for this release: LAN plaintext is not enabled; users reach the companion via
+ *   an adb/SSH/tunnel reverse path to loopback or via HTTPS, and the panel help lists the commands.
+ * Credentials, paths other than `/`, query and fragment are rejected.
+ */
 fun computerOrigin(raw: String): String? {
     val value = raw.trim()
-    val url = (if ("://" in value) value else "https://$value").toHttpUrlOrNull() ?: return null
+    if (value.isEmpty()) return null
+    val withScheme = if ("://" in value) value else "${inferredScheme(value)}://$value"
+    val url = withScheme.toHttpUrlOrNull() ?: return null
     if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.encodedPath != "/" ||
         url.query != null || url.fragment != null
     ) return null
-    if (!url.isHttps && url.host !in setOf("127.0.0.1", "localhost", "::1")) return null
+    if (!url.isHttps && url.host !in LOOPBACK_HOSTS) return null
     return url.toString().removeSuffix("/")
+}
+
+/** Scheme inferred for a scheme-less address token (host[:port] or [ipv6]:port). */
+internal fun inferredScheme(rawWithoutScheme: String): String =
+    if (isLoopbackAddressToken(rawWithoutScheme)) "http" else "https"
+
+private fun isLoopbackAddressToken(token: String): Boolean {
+    val hostPart = token.substringBefore('/').trim()
+    val host = when {
+        hostPart.startsWith("[") -> hostPart.substringAfter('[').substringBefore(']')
+        else -> hostPart.substringBeforeLast(':')
+    }
+    return host in LOOPBACK_HOSTS
+}
+
+/** Outcome of the short pre-CTA `/api/v1/health` channel probe (T05/B5). */
+sealed interface ChannelProbeResult {
+    data object Reachable : ChannelProbeResult
+    data class Unreachable(val reason: ChannelFailure) : ChannelProbeResult
+}
+
+enum class ChannelFailure { InvalidOrigin, Timeout, Dns, Tls, Connect, Http }
+
+internal fun classifyChannelFailure(error: IOException): ChannelFailure = when (error) {
+    is java.net.UnknownHostException -> ChannelFailure.Dns
+    is javax.net.ssl.SSLException -> ChannelFailure.Tls
+    is java.io.InterruptedIOException -> ChannelFailure.Timeout
+    else -> ChannelFailure.Connect
 }
 
 class HostMonitor(
@@ -139,6 +181,38 @@ class HostMonitor(
 
     fun reader(session: StoredBridgeSession) = Reader(session)
 
+    /**
+     * Short (default 2s) unauthenticated health probe used before the primary connect CTA and on
+     * the Pair page to detect whether the headset can reach the computer companion channel (T05).
+     * Never throws: every failure becomes [ChannelProbeResult.Unreachable].
+     */
+    suspend fun probeChannel(rawOrigin: String, timeoutSeconds: Long = CHANNEL_PROBE_TIMEOUT_SECONDS): ChannelProbeResult {
+        val base = computerOrigin(rawOrigin)
+            ?: return ChannelProbeResult.Unreachable(ChannelFailure.InvalidOrigin)
+        val request = Request.Builder().url("$base/api/v1/health").get().build()
+        return suspendCancellableCoroutine { pending ->
+            val call = http.newCall(request)
+            call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS)
+            pending.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    pending.resumeWith(Result.success(ChannelProbeResult.Unreachable(classifyChannelFailure(e))))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use {
+                        pending.resumeWith(
+                            Result.success(
+                                if (it.isSuccessful) ChannelProbeResult.Reachable
+                                else ChannelProbeResult.Unreachable(ChannelFailure.Http),
+                            ),
+                        )
+                    }
+                }
+            })
+        }
+    }
+
     inner class Reader internal constructor(private val session: StoredBridgeSession) {
         private val origin = computerOrigin(session.baseUrl)
         private var legacy = false
@@ -193,6 +267,7 @@ class HostMonitor(
 
     companion object {
         private const val REVOKE_TIMEOUT_SECONDS = 3L
+        private const val CHANNEL_PROBE_TIMEOUT_SECONDS = 2L
 
         /** Extracts the bridge error code (`error` field) from a JSON error body, if present. */
         internal fun parseErrorCode(body: String): String? = runCatching {

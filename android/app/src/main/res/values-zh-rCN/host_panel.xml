@@ -44,4 +44,15 @@
     <string name="panel_back_live">返回系统状态</string>
     <string name="panel_received">读取时间</string>
     <string name="panel_missed">未收到采样</string>
+    <string name="panel_channel_checking">正在检测到头显到电脑的通道…</string>
+    <string name="panel_channel_ready">已检测到电脑通道 · 可一键配对</string>
+    <string name="panel_channel_missing">未检测到头显到电脑的通道。请在电脑上启动 NetSight 伴侣，并按下方任一方式建立连接。</string>
+    <string name="panel_how_to_connect">如何连接</string>
+    <string name="panel_help_intro">在电脑上执行以下任一命令。桥默认监听 9477 端口，命令会把该端口转发到头显的环回地址。</string>
+    <string name="panel_help_tunnel_label">隧道工具（推荐）</string>
+    <string name="panel_help_tunnel_cmd">spacepro netdeck tunnel --port 9477</string>
+    <string name="panel_help_adb_label">ADB 反向</string>
+    <string name="panel_help_adb_cmd">adb reverse tcp:9477 tcp:9477</string>
+    <string name="panel_help_ssh_label">SSH 反向</string>
+    <string name="panel_help_ssh_cmd">ssh -fN -R 9477:127.0.0.1:9477 spacepro</string>
 </resources>

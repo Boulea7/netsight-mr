@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
 import dev.netsight.mr.R
 import dev.netsight.mr.network.ComputerReadings
+import dev.netsight.mr.network.ChannelProbeResult
 import dev.netsight.mr.network.HostHttpException
 import dev.netsight.mr.network.HostMonitor
 import dev.netsight.mr.network.NetDeckBridgeClient
@@ -78,6 +81,8 @@ private val Field = Color(0xFFF0F2F0)
 private val Tint = Color(0xFF39705A)
 private val ContentSurface = Color(0xFFFCFDFB)
 private val WindowShape = RoundedCornerShape(28.dp)
+
+private enum class ChannelUiState { Idle, Checking, Ready, Missing }
 
 private fun errorMessage(error: Exception, pairing: Boolean): Int = when {
     error is HostHttpException && error.status == 429 -> R.string.panel_error_limit
@@ -128,6 +133,8 @@ fun ComputerPanel() {
     val lastSample = history.firstOrNull { it.readings != null }
     var readError by remember(session) { mutableStateOf<Int?>(null) }
     var lastNetworkCheck by remember { mutableStateOf<CompletedCheck?>(null) }
+    var channelState by remember { mutableStateOf(ChannelUiState.Idle) }
+    var showHelp by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(session, reload) {
@@ -212,6 +219,42 @@ fun ComputerPanel() {
         }
     }
 
+    // On the local (loopback) Pair screen, probe the companion channel once per entry/mode change so
+    // the first-run screen can tell the user whether the tunnel exists before they tap the CTA (T05).
+    // The effective Pair screen also covers the initial launch where page is still Home with no session.
+    val showingPair = page == PanelPage.Pair ||
+        (session == null && (page == PanelPage.Home || page == PanelPage.History))
+    LaunchedEffect(showingPair, manual) {
+        if (!showingPair || manual) {
+            channelState = ChannelUiState.Idle
+            return@LaunchedEffect
+        }
+        channelState = ChannelUiState.Checking
+        channelState = when (monitor.probeChannel(NetDeckBridgeClient.DEFAULT_LOOPBACK_URL)) {
+            ChannelProbeResult.Reachable -> ChannelUiState.Ready
+            is ChannelProbeResult.Unreachable -> ChannelUiState.Missing
+        }
+    }
+
+    // The main local CTA re-runs the short health probe (bounded ~2s) and only proceeds to 1-tap
+    // auto-pair when the channel answers; otherwise it reveals the three copyable tunnel paths.
+    fun connectLocalWithProbe() {
+        if (pairing) return
+        scope.launch {
+            channelState = ChannelUiState.Checking
+            when (monitor.probeChannel(NetDeckBridgeClient.DEFAULT_LOOPBACK_URL)) {
+                ChannelProbeResult.Reachable -> {
+                    channelState = ChannelUiState.Ready
+                    connect()
+                }
+                is ChannelProbeResult.Unreachable -> {
+                    channelState = ChannelUiState.Missing
+                    showHelp = true
+                }
+            }
+        }
+    }
+
     val screen = if (session == null && (page == PanelPage.Home || page == PanelPage.History)) PanelPage.Pair else page
     val scrolling = key(screen) { rememberScrollState() }
     // Platform back (PICO controller Y/B and system back) follows the pure PanelNavigation rules.
@@ -289,22 +332,32 @@ fun ComputerPanel() {
                                 code = it.filter { digit -> digit in '0'..'9' }.take(6)
                                 pairingError = null
                             }
+                        } else {
+                            ChannelStatus(channelState, res)
                         }
                         pairingError?.let { Detail(res.getString(it), alert = true) }
+                        if (showHelp || channelState == ChannelUiState.Missing) {
+                            ChannelHelpCard(res)
+                        }
+                        val ctaBusy = pairing || channelState == ChannelUiState.Checking
                         PanelButton(
                             res.getString(when {
-                                pairing -> R.string.panel_loading
+                                ctaBusy -> R.string.panel_loading
                                 manual -> R.string.panel_pair
                                 else -> R.string.panel_local
                             }),
                             primary = true,
-                            enabled = !pairing && (!manual || (address.isNotBlank() && code.length == 6)),
-                            onClick = ::connect,
+                            enabled = !ctaBusy && (!manual || (address.isNotBlank() && code.length == 6)),
+                            onClick = { if (manual) connect() else connectLocalWithProbe() },
                         )
                         PanelButton(res.getString(if (manual) R.string.panel_tunnel else R.string.panel_other), enabled = !pairing) {
                             manual = !manual
                             code = ""
                             pairingError = null
+                            showHelp = false
+                        }
+                        PanelButton(res.getString(R.string.panel_how_to_connect), enabled = !pairing) {
+                            showHelp = !showHelp
                         }
                         PanelButton(res.getString(R.string.net_title), enabled = !pairing) {
                             code = ""
@@ -459,6 +512,72 @@ private fun ComputerIdentity(title: String, model: String, subtitle: String) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Title(title)
             if (subtitle.isNotBlank()) Detail(subtitle)
+        }
+    }
+}
+
+@Composable
+private fun ChannelStatus(state: ChannelUiState, res: Resources) {
+    if (state == ChannelUiState.Idle) return
+    val alert = state == ChannelUiState.Missing
+    val dot = when (state) {
+        ChannelUiState.Checking -> Color(0xFF9A7B2E)
+        ChannelUiState.Ready -> Tint
+        ChannelUiState.Missing -> Color(0xFF863C21)
+        ChannelUiState.Idle -> Secondary
+    }
+    val label = when (state) {
+        ChannelUiState.Checking -> R.string.panel_channel_checking
+        ChannelUiState.Ready -> R.string.panel_channel_ready
+        ChannelUiState.Missing -> R.string.panel_channel_missing
+        ChannelUiState.Idle -> R.string.panel_channel_checking
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
+        Text(res.getString(label), color = if (alert) Color(0xFF863C21) else Secondary,
+            fontSize = 16.sp, lineHeight = 22.sp)
+    }
+}
+
+/**
+ * Three copyable first-run channel paths (tunnel tool / adb reverse / SSH reverse).
+ * Commands mirror docs/PROTOCOL.md and skills/netsight/SKILL.md (T26 keeps them in sync).
+ */
+@Composable
+private fun ChannelHelpCard(res: Resources) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFFF1F5F1))
+            .border(1.dp, Separator, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(res.getString(R.string.panel_help_intro), color = Ink, fontSize = 15.sp,
+            lineHeight = 21.sp, fontWeight = FontWeight.Medium)
+        listOf(
+            R.string.panel_help_tunnel_label to R.string.panel_help_tunnel_cmd,
+            R.string.panel_help_adb_label to R.string.panel_help_adb_cmd,
+            R.string.panel_help_ssh_label to R.string.panel_help_ssh_cmd,
+        ).forEach { (labelRes, cmdRes) ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(res.getString(labelRes), color = Secondary, fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium)
+                SelectionContainer {
+                    Text(
+                        res.getString(cmdRes),
+                        color = Ink,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ContentSurface)
+                            .border(1.dp, Separator, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+            }
         }
     }
 }
