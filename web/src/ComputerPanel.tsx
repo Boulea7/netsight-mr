@@ -117,7 +117,9 @@ function SampleHistory({ history, language, onBack }: { history: HostSample[]; l
         {entry.data === null ? <td colSpan={3} className="sample-missed">{t.missed}</td> :
           [entry.data.cpu, entry.data.memory, entry.data.gpu].map((value, column) =>
             <td key={column}>{value === null ? <small>{t.unavailable}</small> : <>
-              {fmtPercent.format(value / 100)}<i aria-hidden="true"><b style={{ width: value + '%' }} /></i>
+              {fmtPercent.format(value / 100)}
+              <progress className="panel-progress history-bar" value={value} max={100}
+                aria-label={[t.cpu, t.ram, t.gpu][column]} />
             </>}</td>)}
       </tr>)}</tbody>
     </table>
@@ -421,7 +423,7 @@ export function ComputerPanel() {
             <DeviceIdentity title={sample?.data.name || t.home} model={sample?.data.model}
               subtitle={sample ? [sample.data.model, systemName(sample.data.system)].filter(Boolean).join(' · ') : ''} />
             <div className="status-line">
-              <span role="status"><i className={sample && !offline ? 'online' : ''} />{offline ? t.offline : sample ? t.live : t.reading}</span>
+              <span role="status"><i className={sample && !offline ? 'online' : ''} /><span className="status-text">{offline ? t.offline : sample ? t.live : t.reading}</span></span>
               {sample && <time dateTime={sample.time.toISOString()}>{t.updated} {sample.time.toLocaleTimeString(language)}</time>}
             </div>
             {offline && <div className="notice">
@@ -448,7 +450,7 @@ export function ComputerPanel() {
                   return <div key={metric} className="metric">
                     <dt><img src={'/lucide/' + ({ cpu: 'cpu', ram: 'memory-stick', gpu: 'gpu' }[metric]) + '.svg'} alt="" />{t[metric]}</dt>
                     <dd className={value === null ? 'missing' : ''}>{value !== null ? fmtPercent.format(value / 100) : t.unavailable}</dd>
-                    {value !== null && <progress value={value} max={100} aria-label={t[metric]} />}
+                    {value !== null && <progress className="panel-progress" value={value} max={100} aria-label={t[metric]} />}
                     {detail && <small>{detail}</small>}
                   </div>
                 })}

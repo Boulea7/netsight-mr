@@ -367,7 +367,39 @@ describe('paired computer', () => {
       expect(css).toMatch(/button\s*\{[^}]*min-block-size:\s*60px/)
       expect(css).toMatch(/input\s*\{[^}]*min-height:\s*60px/)
       expect(css).toMatch(/input\s*\{[^}]*border:\s*1px solid #c6cec8/)
-      expect(css).toMatch(/forced-colors[\s\S]*\.sample-history i\s*\{[^}]*outline:\s*1px solid CanvasText/)
+      expect(css).toMatch(/forced-colors[\s\S]*\.panel-progress\s*\{[^}]*outline:\s*1px solid CanvasText/)
+    })
+  })
+
+  describe('typography and unified gauges (T23)', () => {
+    it('uses real progress elements in history and removes the old fake mini bars', async () => {
+      saveStoredBridgeSession(origin, session.token)
+      vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+      const { container } = render(<ComputerPanel />)
+      await screen.findByRole('heading', { name: 'Fixture computer' })
+      fireEvent.click(screen.getByRole('button', { name: '最近采样' }))
+      await screen.findByRole('table')
+      const bars = screen.getAllByRole('progressbar')
+      // payload has cpu 0 and ram 64 measured; gpu is unavailable.
+      expect(bars).toHaveLength(2)
+      expect((bars[0] as HTMLProgressElement).value).toBe(0)
+      expect((bars[1] as HTMLProgressElement).value).toBe(64)
+      expect(container.querySelector('.sample-history i')).toBeNull()
+      expect(container.querySelectorAll('progress.panel-progress.history-bar')).toHaveLength(2)
+    })
+
+    it('defines aligned tokens, balanced narrow titles, thin scrollbars and a 360px header breakpoint', () => {
+      const css = panelCss
+      expect(css).toContain('--panel-value-size: 32px')
+      expect(css).toContain('--panel-row-height: 46px')
+      expect(css).toMatch(/h1\s*\{[^}]*text-wrap:\s*balance/)
+      expect(css).toMatch(/@media \(max-width: 580px\)[\s\S]*h1\s*\{[^}]*font-size:\s*clamp\(24px/)
+      expect(css).toContain('@media (max-width: 360px)')
+      expect(css).toMatch(/html\s*\{[^}]*scrollbar-width:\s*thin/)
+      // Sticky header no longer leaves the 8px top gap where content shows through.
+      expect(css).toMatch(/header\s*\{[^}]*top:\s*0/)
+      // The segmented mask on home gauges is gone; both gauges share the continuous track.
+      expect(css).not.toContain('repeating-linear-gradient')
     })
   })
 })
