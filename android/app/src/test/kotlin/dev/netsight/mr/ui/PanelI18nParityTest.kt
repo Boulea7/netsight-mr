@@ -82,6 +82,15 @@ class PanelI18nParityTest {
         assertTrue(en.size >= 50)
     }
 
+    @Test fun settingsEntryUsesNeutralWordingAcrossLocales() {
+        // T05: the unpaired first-run header entry must be neutral "Settings", matching the Web
+        // panel's t.settings (not "Connection settings", which describes the page content).
+        val en = parseStrings(File(resDir, "values/host_panel.xml"))
+        val zh = parseStrings(File(resDir, "values-zh-rCN/host_panel.xml"))
+        assertEquals("Settings", en["panel_settings"])
+        assertEquals("设置", zh["panel_settings"])
+    }
+
     @Test fun noStringValueIsBlankAndFormatPlaceholdersMatchPerKey() {
         listOf(
             File(resDir, "values/host_panel.xml") to parseStrings(File(resDir, "values/host_panel.xml")),
