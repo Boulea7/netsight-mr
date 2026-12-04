@@ -65,4 +65,10 @@
     <string name="panel_step_1">Start the NetSight companion on your computer.</string>
     <string name="panel_step_2">Connect the channel with USB, adb reverse or an SSH tunnel.</string>
     <string name="panel_step_3">Tap “Connect this computer”, or use a six-digit pairing code over LAN.</string>
+    <!-- T31: inline validation guidance for the manual pairing form, mirrored with the Web panel. -->
+    <string name="panel_hint_address">Use a host name or full address, e.g. 127.0.0.1:9477 or pc.example:9477. Remote hosts use HTTPS by default.</string>
+    <string name="panel_hint_address_invalid">Invalid address: enter a host name or full address such as 127.0.0.1:9477 or https://pc.example:9477, without a path.</string>
+    <string name="panel_hint_code">Enter the six-digit code shown in the NetSight companion on your computer.</string>
+    <string name="panel_hint_code_incomplete">The code is six digits; %1$d more to enter.</string>
+    <string name="panel_hint_cta_need_fields">Enter a valid companion address and the six-digit code to enable pairing.</string>
 </resources>

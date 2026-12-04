@@ -65,4 +65,10 @@
     <string name="panel_step_1">在电脑上启动 NetSight 伴侣。</string>
     <string name="panel_step_2">通过 USB、adb 反向或 SSH 隧道建立连接通道。</string>
     <string name="panel_step_3">点击「连接此电脑」，或在局域网使用六位配对码。</string>
+    <!-- T31：手动配对表单的内联校验提示，与 Web 面板同构。 -->
+    <string name="panel_hint_address">可填主机名或完整地址，例如 127.0.0.1:9477、pc.example:9477；远程主机默认使用 HTTPS。</string>
+    <string name="panel_hint_address_invalid">地址格式不正确：请输入主机名或完整地址（如 127.0.0.1:9477 或 https://pc.example:9477），不要带路径。</string>
+    <string name="panel_hint_code">输入电脑上 NetSight 伴侣界面显示的 6 位数字配对码。</string>
+    <string name="panel_hint_code_incomplete">配对码为 6 位数字，还需输入 %1$d 位。</string>
+    <string name="panel_hint_cta_need_fields">填写有效的伴侣地址和 6 位配对码后，即可配对。</string>
 </resources>

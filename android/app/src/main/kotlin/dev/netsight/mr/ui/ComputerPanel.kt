@@ -343,18 +343,45 @@ fun ComputerPanel() {
             ) {
                 when (screen) {
                     PanelPage.Pair -> {
+                        // T31: live inline validation for the manual form, mirroring the Web panel.
+                        val addressInvalid = manual && address.trim().isNotEmpty() && computerOrigin(address) == null
+                        val codeShort = manual && code.isNotEmpty() && code.length < PAIR_CODE_LENGTH
+                        val ctaBusy = pairing || ctaProbing
+                        val ctaBlocked = manual && !ctaBusy &&
+                            !pairCtaEnabled(address, code, manual, ctaBusy)
                         ComputerIdentity(
                             title = res.getString(R.string.panel_connect),
                             model = "",
                             subtitle = res.getString(if (manual) R.string.panel_remote_hint else R.string.panel_local_hint),
                         )
                         if (manual) {
-                            PanelField(res.getString(R.string.panel_address), address, enabled = !pairing) {
+                            PanelField(
+                                label = res.getString(R.string.panel_address),
+                                value = address,
+                                enabled = !pairing,
+                                helper = res.getString(
+                                    if (addressInvalid) R.string.panel_hint_address_invalid
+                                    else R.string.panel_hint_address,
+                                ),
+                                helperAlert = addressInvalid,
+                            ) {
                                 address = it
                                 pairingError = null
                             }
-                            PanelField(res.getString(R.string.panel_code), code, secret = true, enabled = !pairing) {
-                                code = it.filter { digit -> digit in '0'..'9' }.take(6)
+                            PanelField(
+                                label = res.getString(R.string.panel_code),
+                                value = code,
+                                secret = true,
+                                enabled = !pairing,
+                                helper = if (codeShort) {
+                                    res.getString(R.string.panel_hint_code_incomplete, pairCodeRemaining(code))
+                                } else {
+                                    res.getString(R.string.panel_hint_code)
+                                },
+                                helperAlert = codeShort,
+                                helperCount = "${code.length}/$PAIR_CODE_LENGTH",
+                            ) {
+                                code = it.filter { digit -> digit in '0'..'9' }.take(PAIR_CODE_LENGTH)
                                 pairingError = null
                             }
                         } else {
@@ -365,7 +392,6 @@ fun ComputerPanel() {
                         if (showHelp || channelState == ChannelUiState.Missing) {
                             ChannelHelpCard(res)
                         }
-                        val ctaBusy = pairing || ctaProbing
                         PanelButton(
                             res.getString(when {
                                 ctaBusy -> R.string.panel_loading
@@ -373,10 +399,14 @@ fun ComputerPanel() {
                                 else -> R.string.panel_local
                             }),
                             primary = true,
-                            enabled = !ctaBusy && (!manual || (address.isNotBlank() && code.length == 6)),
+                            enabled = pairCtaEnabled(address, code, manual, ctaBusy),
                             indeterminate = ctaBusy,
                             onClick = { if (manual) connect() else connectLocalWithProbe() },
                         )
+                        // Explains why the primary CTA is disabled while the form is incomplete (T31).
+                        if (ctaBlocked) {
+                            FieldHint(res.getString(R.string.panel_hint_cta_need_fields))
+                        }
                         // Single secondary path into the alternate connection mode, with a chevron.
                         PanelButton(
                             res.getString(if (manual) R.string.panel_tunnel else R.string.panel_other),
@@ -774,8 +804,29 @@ internal fun Detail(label: String, alert: Boolean = false) = Text(label,
 @Composable
 internal fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(Separator))
 
+/** Inline validation guidance under a field or next to a disabled CTA (T31). */
 @Composable
-private fun PanelField(label: String, value: String, secret: Boolean = false, enabled: Boolean, onChange: (String) -> Unit) {
+private fun FieldHint(text: String, alert: Boolean = false) {
+    Text(
+        text,
+        color = if (alert) PanelTokens.alert else Secondary,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+@Composable
+private fun PanelField(
+    label: String,
+    value: String,
+    secret: Boolean = false,
+    enabled: Boolean,
+    helper: String? = null,
+    helperAlert: Boolean = false,
+    helperCount: String? = null,
+    onChange: (String) -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, fontSize = PanelTokens.LABEL_SIZE.sp, color = Ink, fontWeight = FontWeight.Medium)
@@ -796,6 +847,27 @@ private fun PanelField(label: String, value: String, secret: Boolean = false, en
                     .padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) { inner() }
             },
         )
+        if (helper != null || helperCount != null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (helper != null) {
+                    Text(
+                        helper,
+                        color = if (helperAlert) PanelTokens.alert else Secondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                if (helperCount != null) {
+                    Text(helperCount, color = Secondary, fontSize = 13.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"))
+                }
+            }
+        }
     }
 }
 
