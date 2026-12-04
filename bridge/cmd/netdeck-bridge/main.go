@@ -170,6 +170,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Rotate the ephemeral pairing code shortly before its TTL expires so the
+	// displayed code never silently dies while the bridge runs (T17). Rotation
+	// log lines stay masked; the current code is viewable on loopback via
+	// GET /api/v1/pair/code or via the operator's --pair-code value.
+	go pairMgr.RunCodeRotation(ctx, 30*time.Second, 60*time.Second, func(code string, expiresAt time.Time) {
+		log.Printf("Pair Code : rotated to a new ephemeral code (masked %s; valid until %s; view via loopback GET /api/v1/pair/code)",
+			maskPairCode(code), expiresAt.UTC().Format(time.RFC3339))
+	})
+
 	srv := server.New(server.Dependencies{
 		Config:        cfg,
 		Store:         st,
@@ -309,7 +318,12 @@ func main() {
 	log.Printf(" State Dir : %s (0600)", st.Dir())
 	log.Printf(" mDNS      : %s (advertising=%v)", cfg.MDNS.ServiceType, mdnsAdv != nil)
 	log.Printf(" CORS      : %s", corsSummary(cfg.Server.CORSAllowOrigin))
-	log.Printf(" Pair Code : %s (valid until %s; code masked in logs)", maskPairCode(code), codeExp.UTC().Format(time.RFC3339))
+	if pairMgr.FixedCode() {
+		log.Printf(" Pair Code : %s (explicit --pair-code; no expiry; masked in logs)", maskPairCode(code))
+	} else {
+		log.Printf(" Pair Code : %s (valid until %s; auto-rotates before expiry; masked; view via loopback GET /api/v1/pair/code)",
+			maskPairCode(code), codeExp.UTC().Format(time.RFC3339))
+	}
 	log.Printf(" Auto-Pair : loopback 127.0.0.1 / ::1 enabled")
 	log.Printf("=======================================================")
 

@@ -16,11 +16,11 @@ func TestMintRevokesPriorSessionForSameIdentity(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 
-	first, err := mgr.ClaimForPanel("482910", "Same Headset", "pico-os-6", true)
+	first, err := mgr.ClaimForPanel("482910", "Same Headset", "pico-os-6", true, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("first claim: %v", err)
 	}
-	second, err := mgr.ClaimForPanel("482910", "Same Headset", "pico-os-6", true)
+	second, err := mgr.ClaimForPanel("482910", "Same Headset", "pico-os-6", true, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("second claim: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestMintRevokesPriorSessionForSameIdentity(t *testing.T) {
 	}
 
 	// Same client name on a different platform is a separate identity and survives.
-	otherPlatform, err := mgr.ClaimForPanel("482910", "Same Headset", "android", true)
+	otherPlatform, err := mgr.ClaimForPanel("482910", "Same Headset", "android", true, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("android claim: %v", err)
 	}

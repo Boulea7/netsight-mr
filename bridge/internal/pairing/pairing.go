@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -74,16 +75,22 @@ type Ticket struct {
 
 // Options configures the Pairing Manager.
 type Options struct {
-	FixedCode      string
-	CodeTTL        time.Duration
-	SessionTTL     time.Duration
-	ConfirmTTL     time.Duration
-	TicketTTL      time.Duration
-	MaxFailedTries int
-	FailWindow     time.Duration
-	Now            func() time.Time
-	Store          *store.Store
+	FixedCode            string
+	CodeTTL              time.Duration
+	SessionTTL           time.Duration
+	ConfirmTTL           time.Duration
+	TicketTTL            time.Duration
+	MaxFailedTries       int
+	GlobalMaxFailedTries int
+	FailWindow           time.Duration
+	Now                  func() time.Time
+	Store                *store.Store
 }
+
+// DefaultGlobalMaxFailedTries is the backstop cap on failed pairing attempts
+// across ALL source IPs within one FailWindow. Per-source buckets use
+// MaxFailedTries; the global cap only prevents bucket/memory abuse (T17/M5).
+const DefaultGlobalMaxFailedTries = 60
 
 // Manager issues ephemeral 6-digit pairing codes, loopback auto-pair sessions,
 // persistent scoped Bearer tokens, Tier-3 confirm tokens (1500ms hold), and
@@ -100,8 +107,12 @@ type Manager struct {
 	confirmTTL     time.Duration
 	ticketTTL      time.Duration
 	maxFailedTries int
+	globalMaxFail  int
 	failWindow     time.Duration
-	failedAttempts []time.Time
+	// failBuckets holds per-source-IP failure timestamps; globalFailures is the
+	// cross-source backstop window.
+	failBuckets    map[string][]time.Time
+	globalFailures []time.Time
 	sessions       map[string]*Session
 	confirms       map[string]*ConfirmChallenge
 	tickets        map[string]*Ticket
@@ -128,6 +139,9 @@ func NewManager(opts Options) (*Manager, error) {
 	if opts.MaxFailedTries <= 0 {
 		opts.MaxFailedTries = 12
 	}
+	if opts.GlobalMaxFailedTries <= 0 {
+		opts.GlobalMaxFailedTries = DefaultGlobalMaxFailedTries
+	}
 	if opts.FailWindow <= 0 {
 		opts.FailWindow = time.Minute
 	}
@@ -140,7 +154,9 @@ func NewManager(opts Options) (*Manager, error) {
 		confirmTTL:     opts.ConfirmTTL,
 		ticketTTL:      opts.TicketTTL,
 		maxFailedTries: opts.MaxFailedTries,
+		globalMaxFail:  opts.GlobalMaxFailedTries,
 		failWindow:     opts.FailWindow,
+		failBuckets:    make(map[string][]time.Time),
 		sessions:       make(map[string]*Session),
 		confirms:       make(map[string]*ConfirmChallenge),
 		tickets:        make(map[string]*Ticket),
@@ -152,7 +168,9 @@ func NewManager(opts Options) (*Manager, error) {
 		}
 		m.code = opts.FixedCode
 		m.fixedCode = true
-		m.codeExpiresAt = nowFn().Add(m.codeTTL)
+		// An explicit operator-supplied fixed code does not age out with the
+		// ephemeral TTL (T17; previously it was blocked after CodeTTL).
+		m.codeExpiresAt = time.Time{}
 	} else {
 		code, err := generateSixDigitCode()
 		if err != nil {
@@ -183,51 +201,159 @@ func NewManager(opts Options) (*Manager, error) {
 }
 
 // CurrentCode returns the active 6-digit pairing code and its expiration timestamp.
+// A fixed operator code returns a zero expiration (it does not age out).
 func (m *Manager) CurrentCode() (string, time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.code, m.codeExpiresAt
 }
 
+// FixedCode reports whether the active code is an explicit --pair-code value.
+func (m *Manager) FixedCode() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fixedCode
+}
+
 // RotateCode generates a fresh ephemeral 6-digit code and resets its TTL.
 func (m *Manager) RotateCode() (string, time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.rotateCodeLocked(m.now())
+}
+
+// MaybeRotateCode rotates the ephemeral code when it is within lead of expiry.
+// Fixed codes are never rotated. It returns the current (possibly new) code,
+// its expiry, and whether a rotation happened (T17).
+func (m *Manager) MaybeRotateCode(lead time.Duration) (string, time.Time, bool) {
+	if lead <= 0 {
+		lead = defaultRotationLead
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now()
+	if m.fixedCode || m.codeExpiresAt.IsZero() || now.Add(lead).Before(m.codeExpiresAt) {
+		return m.code, m.codeExpiresAt, false
+	}
+	code, exp, err := m.rotateCodeLocked(now)
+	if err != nil {
+		return m.code, m.codeExpiresAt, false
+	}
+	return code, exp, true
+}
+
+// RunCodeRotation ticks until ctx is cancelled and rotates the ephemeral code
+// shortly before expiry. onRotated receives the new code (callers must mask it
+// in logs).
+func (m *Manager) RunCodeRotation(ctx context.Context, interval, lead time.Duration, onRotated func(code string, expiresAt time.Time)) {
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	if lead <= 0 {
+		lead = defaultRotationLead
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			code, exp, rotated := m.MaybeRotateCode(lead)
+			if rotated && onRotated != nil {
+				onRotated(code, exp)
+			}
+		}
+	}
+}
+
+func (m *Manager) rotateCodeLocked(now time.Time) (string, time.Time, error) {
 	code, err := generateSixDigitCode()
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	m.code = code
 	m.fixedCode = false
-	m.codeExpiresAt = m.now().Add(m.codeTTL)
+	m.codeExpiresAt = now.Add(m.codeTTL)
 	return m.code, m.codeExpiresAt, nil
 }
 
 // Claim verifies a 6-digit pairing code and returns a newly minted scoped Bearer session.
 func (m *Manager) Claim(code, clientName, platform string) (*Session, error) {
-	return m.ClaimForPanel(code, clientName, platform, false)
+	return m.ClaimForPanel(code, clientName, platform, false, "")
 }
 
 // ClaimForPanel can restrict the new session to the paired host's system readings.
-func (m *Manager) ClaimForPanel(code, clientName, platform string, hostOnly bool) (*Session, error) {
+// source is the direct peer IP used for per-source failure rate limiting; pass ""
+// for callers without a network peer (unit tests / in-process).
+func (m *Manager) ClaimForPanel(code, clientName, platform string, hostOnly bool, source string) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	now := m.now()
+	key := rateSourceKey(source)
 	m.pruneFailuresLocked(now)
-	if len(m.failedAttempts) >= m.maxFailedTries {
+	if len(m.globalFailures) >= m.globalMaxFail {
 		return nil, ErrRateLimited
 	}
-	if now.After(m.codeExpiresAt) {
+	if len(m.failBuckets[key]) >= m.maxFailedTries {
+		return nil, ErrRateLimited
+	}
+	// Explicit fixed codes do not expire; ephemeral codes obey their TTL.
+	if !m.fixedCode && now.After(m.codeExpiresAt) {
 		return nil, ErrCodeExpired
 	}
 
 	trimmed := strings.TrimSpace(code)
 	if len(trimmed) != len(m.code) || subtle.ConstantTimeCompare([]byte(trimmed), []byte(m.code)) != 1 {
-		m.failedAttempts = append(m.failedAttempts, now)
+		m.recordFailureLocked(now, key)
 		return nil, ErrInvalidCode
 	}
 	return m.mintSessionLocked(now, clientName, platform, hostOnly)
+}
+
+// defaultRotationLead is how early before expiry the automatic code rotation fires.
+const defaultRotationLead = 60 * time.Second
+
+// rateSourceKey normalizes a peer address into a bucket key. Direct RemoteAddr
+// hosts are already IPs; empty/unknown peers share the "" bucket.
+func rateSourceKey(source string) string {
+	s := strings.TrimSpace(source)
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		s = h
+	}
+	return s
+}
+
+func (m *Manager) recordFailureLocked(now time.Time, key string) {
+	m.globalFailures = append(m.globalFailures, now)
+	m.failBuckets[key] = append(m.failBuckets[key], now)
+}
+
+// pruneFailuresLocked drops timestamps outside the fail window from the global
+// slice and every per-source bucket, removing empty buckets.
+func (m *Manager) pruneFailuresLocked(now time.Time) {
+	cutoff := now.Add(-m.failWindow)
+	keptGlobal := m.globalFailures[:0]
+	for _, ts := range m.globalFailures {
+		if ts.After(cutoff) {
+			keptGlobal = append(keptGlobal, ts)
+		}
+	}
+	m.globalFailures = keptGlobal
+	for key, attempts := range m.failBuckets {
+		kept := attempts[:0]
+		for _, ts := range attempts {
+			if ts.After(cutoff) {
+				kept = append(kept, ts)
+			}
+		}
+		if len(kept) == 0 {
+			delete(m.failBuckets, key)
+		} else {
+			m.failBuckets[key] = kept
+		}
+	}
 }
 
 // AutoClaimLoopback issues a scoped Bearer session strictly for loopback-verified callers
@@ -473,17 +599,6 @@ func (m *Manager) matchConfirmLocked(token, sessionID, deviceID, actionID string
 		return false
 	}
 	return ch.SessionID == sessionID && ch.DeviceID == deviceID && ch.ActionID == actionID
-}
-
-func (m *Manager) pruneFailuresLocked(now time.Time) {
-	cutoff := now.Add(-m.failWindow)
-	kept := m.failedAttempts[:0]
-	for _, ts := range m.failedAttempts {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
-		}
-	}
-	m.failedAttempts = kept
 }
 
 func (m *Manager) pruneConfirmsLocked(now time.Time) {

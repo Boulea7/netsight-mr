@@ -65,6 +65,9 @@ func New(deps Dependencies) *Server {
 	mux.HandleFunc("/api/v1/health", s.handleHealth)
 	mux.HandleFunc("/api/v1/pair/claim", s.handlePairClaim)
 	mux.HandleFunc("/api/v1/pair/auto", s.handlePairAuto)
+	// Loopback-only local view of the current pairing code (operator retrieval
+	// when startup logs mask the code; T17).
+	mux.HandleFunc("/api/v1/pair/code", s.handlePairCode)
 	// Revoke is authenticated: a client revokes the very Bearer session it presents.
 	mux.HandleFunc("/api/v1/pair/revoke", s.requireAuth("", s.handlePairRevoke))
 	// Ticket minting for header-less media/WS URLs (short-lived, single-use).
@@ -370,7 +373,7 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	sess, err := s.deps.Pairing.ClaimForPanel(req.Code, req.ClientName, req.Platform, req.HostOnly)
+	sess, err := s.deps.Pairing.ClaimForPanel(req.Code, req.ClientName, req.Platform, req.HostOnly, clientSourceIP(r))
 	if err != nil {
 		status := http.StatusUnauthorized
 		errCode := "invalid_pairing_code"
@@ -394,6 +397,48 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		"session_id": sess.ID,
 		"mode":       "live",
 	})
+}
+
+// clientSourceIP returns the direct peer IP for per-source pairing rate limiting.
+// X-Forwarded-For is intentionally not trusted: the supported deployment has no
+// reverse proxy in front of the bridge (T17/M5).
+func clientSourceIP(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		host = h
+	}
+	return strings.TrimSpace(host)
+}
+
+// handlePairCode returns the current 6-digit pairing code to loopback callers
+// only, with the same Origin dual check as loopback auto-pair. It is the local
+// retrieval path when startup logs mask the code (T17).
+func (s *Server) handlePairCode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if !pairing.IsLoopbackRequest(r) || !localPairOrigin(r.Header.Get("Origin")) {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"ok":      false,
+			"error":   "loopback_required",
+			"message": "the pairing code view is restricted to loopback (127.0.0.1 / ::1); LAN clients must read the code from the bridge console or operator",
+		})
+		return
+	}
+	code, expiresAt := s.deps.Pairing.CurrentCode()
+	resp := map[string]any{
+		"ok":    true,
+		"code":  code,
+		"fixed": s.deps.Pairing.FixedCode(),
+	}
+	if !expiresAt.IsZero() {
+		resp["expires_at"] = expiresAt.UTC().Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleHost exposes system readings without disclosing nearby devices, active windows or media.
