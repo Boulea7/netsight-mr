@@ -24,7 +24,7 @@ sealed class LanRadarEvent {
 }
 
 /**
- * Pure JVM helper classifying real mDNS/DNS-SD records into truthful Kiroshi DeviceNodes
+ * Pure JVM helper classifying real mDNS/DNS-SD records into truthful Cyber Optics DeviceNodes
  * without fabricating telemetry or fake capabilities.
  */
 object LanServiceClassifier {

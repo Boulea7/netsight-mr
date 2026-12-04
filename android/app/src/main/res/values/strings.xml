@@ -1,49 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- T07 route B: legacy HUD/wizard strings were removed with the old stack.
+         Panel strings live in host_panel.xml and headset_network.xml. -->
     <string name="app_name">NetSight MR</string>
-    <string name="nav_optics">Optics</string>
-    <string name="nav_wizard">Setup</string>
-    <string name="nav_anchors">Anchors</string>
-
-    <string name="wizard_title">Kiroshi 4-Stage Real Onboarding</string>
-    <string name="wizard_subtitle">Zero fake demo devices · Discover real LAN hardware &amp; bind 3D spatial anchors</string>
-    <string name="stage0_title">Stage 0 · Instant Live LAN Radar</string>
-    <string name="stage0_subtitle">Real-time NsdManager &amp; Companion Bridge scan (0–3s). Zero simulated devices.</string>
-    <string name="stage1_title">Stage 1 · Mac Companion Bridge</string>
-    <string name="stage1_subtitle">1-tap auto-pair with EncryptedSharedPreferences token storage &amp; exponential-backoff WS reconnect.</string>
-    <string name="stage2_title">Stage 2 · Protocol Hubs</string>
-    <string name="stage2_subtitle">Bind real Home Assistant, Matter (:5580), Mi Home, ONVIF RTSP Camera, Smart TV &amp; SSH/ADB/WoL nodes.</string>
-    <string name="stage3_title">Stage 3 · Pin to Reality</string>
-    <string name="stage3_subtitle">Gaze at any physical camera, TV, monitor, or light and pinch to bind a persistent 3D Kiroshi tag.</string>
-
-    <string name="hub_ha_title">Home Assistant Hub</string>
-    <string name="hub_matter_title">Matter Server (:5580)</string>
-    <string name="hub_miio_title">Mi Home / miIO LAN</string>
-    <string name="hub_onvif_title">ONVIF / RTSP Camera</string>
-    <string name="hub_tv_title">Smart TV &amp; Cast</string>
-    <string name="hub_compute_title">SSH / ADB / WoL Host</string>
-    <string name="hub_save_connect">Save &amp; Connect</string>
-
-    <string name="status_live_ready">LIVE READY</string>
-    <string name="status_pairing_required">PAIRING REQUIRED</string>
-    <string name="status_configured">CONFIGURED</string>
-    <string name="bridge_auto_pair">1-Tap Auto-Pair Local Bridge</string>
-    <string name="bridge_probe">Probe Health</string>
-    <string name="bridge_pair_connect">Pair &amp; Connect</string>
-
-    <string name="hud_deck_standby">KIROSHI DECK STANDBY</string>
-    <string name="hud_ram_budget">CYBERDECK RAM BUDGET</string>
-    <string name="hold_to_breach">HOLD 1.5s TO BREACH</string>
-    <string name="hold_to_breach_charging">BREACHING SAFETY GATE...</string>
-    <string name="hold_to_breach_abort">ABORT</string>
-
-    <string name="gazedrop_beam">BEAM TO GAZEDROP XR</string>
-    <string name="video_window_title">KIROSHI HARDWARE VIDEO WINDOW</string>
-    <string name="video_backend_rtsp">MEDIA3 RTSP HW</string>
-    <string name="video_backend_hls">MEDIA3 HLS HW</string>
-    <string name="video_backend_mjpeg">MJPEG LIVE</string>
-    <string name="diagnostic_no_stream">KIROSHI DIAGNOSTIC · NO LIVE STREAM</string>
-    <string name="diagnostic_configure_cta">Configure in Stage 2 Hubs</string>
-    <string name="anchors_empty">No discovered devices to anchor yet. Run Stage 0 LAN Radar first.</string>
-    <string name="full_space_stage">FULL SPACE MR</string>
 </resources>

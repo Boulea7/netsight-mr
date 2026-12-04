@@ -92,26 +92,27 @@ export function clearStoredBridgeSession(): void {
   }
 }
 
-export function buildWsUrl(baseUrl: string, wsPath: string, token: string): string {
+// T25/M10: long-lived pairing tokens must never be embedded in URL query
+// strings (they leak via logs, history and Referer). These builders only
+// normalize the URL; callers authenticate HTTP requests with the
+// Authorization: Bearer header. Browser WebSocket/MJPEG endpoints that cannot
+// set headers must use the short-lived one-time ticket contract owned by
+// bridge task T13 instead of `?token=`. The token parameter is kept for
+// call-site compatibility but is intentionally not appended to the URL.
+export function buildWsUrl(baseUrl: string, wsPath: string, _token?: string): string {
   const cleanBase = normalizeBaseUrl(baseUrl)
   const wsBase = cleanBase.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://')
   const normalizedPath = wsPath.startsWith('/') ? wsPath : `/${wsPath}`
-  const sep = normalizedPath.includes('?') ? '&' : '?'
-  return token
-    ? `${wsBase}${normalizedPath}${sep}token=${encodeURIComponent(token)}`
-    : `${wsBase}${normalizedPath}`
+  return `${wsBase}${normalizedPath}`
 }
 
-export function buildAuthedMediaUrl(baseUrl: string, pathOrUrl: string, token: string): string {
+export function buildAuthedMediaUrl(baseUrl: string, pathOrUrl: string, _token?: string): string {
   const trimmed = pathOrUrl.trim()
   if (!trimmed) return ''
   const cleanBase = normalizeBaseUrl(baseUrl)
-  const full = /^https?:\/\//i.test(trimmed)
+  return /^https?:\/\//i.test(trimmed)
     ? trimmed
     : `${cleanBase}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`
-  if (!token) return full
-  const sep = full.includes('?') ? '&' : '?'
-  return `${full}${sep}token=${encodeURIComponent(token)}`
 }
 
 export function isGazeDropEligible(device: Pick<DeviceNode, 'kind' | 'protocol' | 'protocols' | 'subtitle' | 'ip' | 'host'>): boolean {
