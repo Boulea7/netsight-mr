@@ -489,4 +489,75 @@ describe('paired computer', () => {
       expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
     })
   })
+
+  describe('T31 i18n key alignment and inline validation', () => {
+    it('keeps every zh/en value non-empty with matching placeholder tokens', () => {
+      const keys = Object.keys(strings.zh) as (keyof typeof strings.zh)[]
+      expect(keys.sort()).toEqual(Object.keys(strings.en).sort())
+      const tokens = (value: string) =>
+        Array.from(value.matchAll(/\{(\w+)\}/g), match => match[1]).sort()
+      for (const key of keys) {
+        const zh = strings.zh[key]
+        const en = strings.en[key]
+        expect(zh.trim().length).toBeGreaterThan(0)
+        expect(en.trim().length).toBeGreaterThan(0)
+        expect(tokens(zh)).toEqual(tokens(en))
+      }
+    })
+
+    it('shows address/code format hints with live aria-invalid state and a CTA reason', () => {
+      vi.stubGlobal('fetch', vi.fn())
+      render(<ComputerPanel />)
+      fireEvent.click(screen.getByRole('button', { name: '使用配对码' }))
+      const address = screen.getByLabelText('伴侣地址')
+      const code = screen.getByLabelText('六位配对码')
+      const cta = screen.getByRole('button', { name: '配对并连接' })
+      expect(cta).toBeDisabled()
+      expect(cta).toHaveAttribute('aria-describedby', 'pair-cta-hint')
+      expect(screen.getByText(/127\.0\.0\.1:9477/)).toBeVisible()
+      expect(screen.getByText(/6 位数字配对码/)).toBeVisible()
+      expect(screen.getByText(/填写有效的伴侣地址/)).toBeVisible()
+
+      fireEvent.change(address, { target: { value: 'http://untrusted.example' } })
+      expect(address).toHaveAttribute('aria-invalid', 'true')
+      expect(screen.getByText(/地址格式不正确/)).toBeVisible()
+
+      fireEvent.change(code, { target: { value: '123' } })
+      expect(code).toHaveAttribute('aria-invalid', 'true')
+      expect(screen.getByText(/还需输入 3 位/)).toBeVisible()
+      expect(cta).toBeDisabled()
+
+      fireEvent.change(address, { target: { value: 'pc.example:9477' } })
+      fireEvent.change(code, { target: { value: '123456' } })
+      expect(address).toHaveAttribute('aria-invalid', 'false')
+      expect(code).toHaveAttribute('aria-invalid', 'false')
+      expect(cta).toBeEnabled()
+      expect(cta).not.toHaveAttribute('aria-describedby')
+      expect(screen.queryByText(/地址格式不正确/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/还需输入/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/填写有效的伴侣地址/)).not.toBeInTheDocument()
+    })
+
+    it('localizes the validation hints in English and ships English typography hooks', () => {
+      vi.stubGlobal('fetch', vi.fn())
+      render(<ComputerPanel />)
+      fireEvent.click(screen.getByRole('button', { name: 'English' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Use a pairing code' }))
+      expect(screen.getByText(/Enter the six-digit code shown in/i)).toBeVisible()
+      expect(screen.getByText(/Enter a valid companion address/)).toBeVisible()
+      const address = screen.getByLabelText('Companion address')
+      const code = screen.getByLabelText('Six-digit code')
+      fireEvent.change(address, { target: { value: 'http://untrusted.example' } })
+      expect(screen.getByText(/Invalid address/)).toBeVisible()
+      expect(address).toHaveAttribute('aria-invalid', 'true')
+      fireEvent.change(code, { target: { value: '12' } })
+      expect(screen.getByText(/4 more to enter/)).toBeVisible()
+      expect(code).toHaveAttribute('aria-invalid', 'true')
+      const css = panelCss
+      expect(css).toContain('.field-hint')
+      expect(css).toMatch(/input\[aria-invalid="true"\]\s*\{[^}]*border-color/)
+      expect(css).toMatch(/html:lang\(en\)[\s\S]*hyphens:\s*auto/)
+      expect(css).toMatch(/@media \(max-width: 360px\)[\s\S]*html:lang\(en\) button\.primary/)
+    })
+  })
 })

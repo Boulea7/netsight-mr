@@ -283,6 +283,37 @@ input:focus { border-color: #587b68; }
   .command-row { grid-template-columns: 1fr; gap: 6px; }
   .copy-button { justify-self: start; }
 }
+/* T31: inline format validation hints for the manual pairing form. */
+.field-hint {
+  margin: -4px 0 0; font-size: 13px; line-height: 1.5; color: var(--panel-text-soft);
+}
+.field-hint.is-error { color: var(--panel-danger); font-weight: 550; }
+.field-count {
+  margin-inline-start: 8px; white-space: nowrap;
+  font-variant-numeric: tabular-nums; color: var(--panel-text-soft);
+}
+.field-hint.is-error .field-count { color: var(--panel-danger); }
+input[aria-invalid="true"] { border-color: #b06a52; }
+input[aria-invalid="true"]:focus { border-color: #587b68; }
+.cta-hint { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 1.5; color: var(--panel-text-soft); }
+/* T31: English copy runs longer than the Chinese set; give en its own title
+   rhythm and let long helper copy hyphenate/break at narrow widths. The
+   component sets <html lang="en"> / "zh-CN" on locale switch. */
+html:lang(en) { --panel-title-size: clamp(26px, 3.3vw, 38px); }
+html:lang(en) h1 { letter-spacing: -.03em; }
+html:lang(en) :is(.intro, .history-note, .connect-steps, .help-intro, .alert-card-text,
+  .scope-card p, .device-identity p, .field-hint, .cta-hint) {
+  hyphens: auto; overflow-wrap: break-word;
+}
+@media (max-width: 580px) {
+  html:lang(en) h1 { font-size: clamp(22px, 6.4vw, 25px); }
+  html:lang(en) .intro { font-size: 16px; }
+}
+@media (max-width: 360px) {
+  html:lang(en) button.primary { font-size: 15px; padding-inline: 18px; }
+  html:lang(en) .chevron-button { font-size: 14px; }
+  html:lang(en) .field-hint, html:lang(en) .cta-hint { font-size: 12.5px; }
+}
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 @media (forced-colors: active) {
   header, .panel-content { background: Canvas; color: CanvasText; }

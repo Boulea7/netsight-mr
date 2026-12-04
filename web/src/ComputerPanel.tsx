@@ -32,6 +32,11 @@ export const strings = {
     languageSwitch: 'English',
     offlineNext: '请在电脑上打开 NetSight 伴侣，并检查头显到电脑的通道（隧道或局域网）。',
     addressMasked: '伴侣地址已隐藏',
+    addressHint: '可填主机名或完整地址，例如 127.0.0.1:9477、pc.example:9477；远程主机默认使用 HTTPS。',
+    addressInvalid: '地址格式不正确：请输入主机名或完整地址（如 127.0.0.1:9477 或 https://pc.example:9477），不要带路径。',
+    codeHint: '输入电脑上 NetSight 伴侣界面显示的 6 位数字配对码。',
+    codeIncomplete: '配对码为 6 位数字，还需输入 {n} 位。',
+    ctaNeedFields: '填写有效的伴侣地址和 6 位配对码后，即可配对。',
   },
   en: {
     history: 'Recent samples', historyScope: 'The latest 12 records from this connection, newest first.', backLive: 'Back to status', received: 'Time', missed: 'No sample received',
@@ -59,6 +64,11 @@ export const strings = {
     languageSwitch: '简体中文',
     offlineNext: 'Open the NetSight companion on the computer and check the headset-to-computer channel (tunnel or LAN).',
     addressMasked: 'Companion address hidden',
+    addressHint: 'Use a host name or full address, e.g. 127.0.0.1:9477 or pc.example:9477. Remote hosts use HTTPS by default.',
+    addressInvalid: 'Invalid address: enter a host name or full address such as 127.0.0.1:9477 or https://pc.example:9477, without a path.',
+    codeHint: 'Enter the six-digit code shown in the NetSight companion on your computer.',
+    codeIncomplete: 'The code is six digits; {n} more to enter.',
+    ctaNeedFields: 'Enter a valid companion address and the six-digit code to enable pairing.',
   },
 }
 type Language = keyof typeof strings
@@ -133,6 +143,12 @@ const TUNNEL_COMMANDS: { labelKey: Message; command: string }[] = [
   { labelKey: 'commandAdb', command: 'adb reverse tcp:9477 tcp:9477' },
   { labelKey: 'commandSsh', command: 'ssh -N -R 9477:127.0.0.1:9477 spacepro' },
 ]
+
+/** Fills {name} placeholders in localized strings; the T31 parity test asserts zh/en placeholder sets match. */
+function formatTemplate(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match)
+}
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -395,6 +411,14 @@ export function ComputerPanel() {
 
   const number = new Intl.NumberFormat(language, { maximumFractionDigits: 1 })
   const fmtPercent = new Intl.NumberFormat(language, percentOptions)
+  // T31: inline format validation for the manual pairing form. The primary CTA
+  // stays disabled until both fields are well-formed; field hints explain the
+  // required format and mirror the computerOrigin scheme table in bridge/host.ts.
+  const addressTrimmed = address.trim()
+  const addressInvalid = addressTrimmed !== '' && computerOrigin(address) === null
+  const codeLength = code.length
+  const codeShort = codeLength > 0 && codeLength < 6
+  const ctaBlocked = manual && (!addressTrimmed || codeLength !== 6)
   const button = (label: string, action: () => void, primary = false) =>
     <button type="button" className={primary ? 'primary' : 'secondary'} onClick={action}>{label}</button>
 
@@ -422,20 +446,33 @@ export function ComputerPanel() {
             <DeviceIdentity title={t.link} subtitle={manual ? t.manualHint : t.localHint} />
             <form onSubmit={connect}>
               {manual && <div className="fields">
-                <label>{t.address}<input name="address" inputMode="url" autoCapitalize="none" spellCheck={false}
-                  value={address} disabled={busy} onChange={e => { setAddress(e.target.value); setFormError(null) }} /></label>
-                <label>{t.code}<input name="code" inputMode="numeric" type="password" maxLength={6} autoComplete="one-time-code"
-                  value={code} disabled={busy} onChange={e => { setCode(e.target.value.replace(/\D/g, '')); setFormError(null) }} /></label>
+                <label htmlFor="panel-address">{t.address}<input id="panel-address" name="address" inputMode="url" autoCapitalize="none" spellCheck={false}
+                  value={address} disabled={busy} aria-invalid={addressInvalid} aria-describedby="panel-address-hint"
+                  onChange={e => { setAddress(e.target.value); setFormError(null) }} /></label>
+                <p className={'field-hint' + (addressInvalid ? ' is-error' : '')} id="panel-address-hint" aria-live="polite">
+                  {addressInvalid ? t.addressInvalid : t.addressHint}
+                </p>
+                <label htmlFor="panel-code">{t.code}<input id="panel-code" name="code" inputMode="numeric" type="password" maxLength={6} autoComplete="one-time-code"
+                  value={code} disabled={busy} aria-invalid={codeShort} aria-describedby="panel-code-hint"
+                  onChange={e => { setCode(e.target.value.replace(/\D/g, '')); setFormError(null) }} /></label>
+                <p className={'field-hint' + (codeShort ? ' is-error' : '')} id="panel-code-hint" aria-live="polite">
+                  {codeShort ? formatTemplate(t.codeIncomplete, { n: 6 - codeLength }) : t.codeHint}
+                  <span className="field-count" aria-hidden="true">{codeLength}/6</span>
+                </p>
               </div>}
               {formError && <p role="alert" className="error">{t[formError]}</p>}
               <div className="actions">
-                <button className="primary" disabled={busy || (manual && (!address.trim() || code.length !== 6))}>
+                <button className="primary" disabled={busy || ctaBlocked}
+                  aria-describedby={ctaBlocked ? 'pair-cta-hint' : undefined}>
                   {busy ? t.waiting : manual ? t.pair : t.local}
                 </button>
                 {canUseLocal && <button type="button" className="chevron-button" onClick={changeMode} disabled={busy}
                   aria-expanded={manual}>
                   <ChevronIcon up={manual} />{manual ? t.useLocal : t.codeMode}
                 </button>}
+                {manual && !busy && ctaBlocked && (
+                  <p className="cta-hint" id="pair-cta-hint">{t.ctaNeedFields}</p>
+                )}
               </div>
               {session && <button type="button" onClick={() => { setCode(''); setPage('settings') }} disabled={busy}>{t.cancel}</button>}
             </form>
