@@ -28,9 +28,9 @@ python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v
 
 退出码：`0` 一致；`1` 发现不一致（缺 key、占位符不匹配、映射未覆盖/重复、映射指向不存在的 key）；`2` 用法或 IO 错误。
 
-## 3. Key 对照表（E 分支当前基线，42 个 Android key / 42 个 Web key）
+## 3. Key 对照表（集成分支全量：70 个 Android key / 68 个 Web key）
 
-命名差异是历史形成的：Android 用 `panel_` 前缀的资源名，Web 用 camelCase 短 key；下表 `id` 是集成时建议的规范语义 id。复合行说明两端拼装方式不同，不要求逐字同构。
+命名差异是历史形成的：Android 用 `panel_` 前缀的资源名，Web 用 camelCase 短 key；下表 `id` 是集成时建议的规范语义 id。复合行说明两端拼装方式不同，不要求逐字同构。第 1–42 行为 E 区 T31 初版表；第 3.1 节为集成 A–E 合并后按 `docs/iterate/contracts/E-T31-i18n-key-table.md` 第 3 节队列并入的 B/C 新 key 与别名/平台独有条目。机器可读全量映射以第 4 节 JSON（76 条 entry）为准。
 
 | 规范 id | Android key | Web key | 中文文案（对齐目标） | English copy (alignment target) | 备注 |
 | --- | --- | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v
 | `gpu` | `panel_gpu` | `gpu` | 图形处理器 | Graphics | 同 cpu 行 |
 | `unavailable` | `panel_unavailable` | `unavailable` | 暂无读数 | No data |  |
 | `ram_detail` | `panel_ram_detail` | `used` + `of`（复合） | 已用 %1$s GiB，共 %2$s GiB | %1$s GiB of %2$s GiB used | 复合：Android 模板「已用 %1$s GiB，共 %2$s GiB」；Web 用 used/of 两个标签在 JSX 中拼装 |
-| `settings` | `panel_settings` | `options` | 连接设置 | Connection settings |  |
+| `settings` | `panel_settings` | `settings` | 设置 | Settings | T05/T21 起两端统一为中性「设置/Settings」（B 提交 `ae7d7e0` 已改 XML 值）；旧 Web 死键 `options`（连接设置/Connection settings，无 JSX 引用）由 `legacy_options_deprecated` 条目以 `android: null` 覆盖，保留字典与 parity 测试 |
 | `forget` | `panel_forget` | `forget` | 解除配对 | Unpair |  |
 | `forget_ask` | `panel_forget_ask` | `confirm` | 要移除这台电脑的配对吗？ | Remove the pairing for this computer? |  |
 | `done` | `panel_done` | `done` | 完成 | Done |  |
@@ -74,8 +74,49 @@ python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v
 | `history` | `panel_history` | `history` | 最近采样 | Recent samples |  |
 | `history_scope` | `panel_history_scope` | `historyScope` | 保留本次连接最近 12 次记录，最新的在上方。 | The latest 12 records from this connection, newest first. |  |
 | `back_live` | `panel_back_live` | `backLive` | 返回系统状态 | Back to status |  |
-| `received` | `panel_received` | `received` | 读取时间 | Time |  |
+| `received` | `panel_received` | `received` | 读取时间 | Time | 旧表头标签键；T20 后 Android 历史表头改用 `panel_col_time`（见 3.1 别名行），本键仍保留在 XML 中并继续映射 Web `received` |
 | `missed` | `panel_missed` | `missed` | 未收到采样 | No sample received |  |
+
+### 3.1 集成并入的 B/C 新 key（T31 集成扩展，2026-12-04）
+
+下列行对应第 4 节 JSON 中第 43–76 条 entry。平台独有键以 `—（Android 独有）`/`—（Web 独有）` 表示；表头别名用 `web: null` 条目覆盖（脚本要求每个 Web key 仅被一条 entry 覆盖，而 `cpu/ram/gpu/received` 已由第 3 节主行映射）。
+
+| 规范 id | Android key | Web key | 中文文案（对齐目标） | English copy (alignment target) | 备注 |
+| --- | --- | --- | --- | --- | --- |
+| `legacy_options_deprecated` | —（Android 无） | `options` | 连接设置 | Connection settings | C 侧旧键，当前无 JSX 引用；保留以维持 Web 中英 key 集合与测试，后续可由 C 区删除 |
+| `error_scope` | `panel_error_scope` | `scopeTitle` + `scopeBody` + `scopeForm`（复合） | 权限不匹配单串（Android）/ 标题+正文+表单态（Web） | permission mismatch single string / title+body+form | B 用一条 `panel_error_scope` 覆盖 Home 告警卡与配对失败；C 拆三键；同源契约见 A-T01/B-T02 |
+| `scope_repair` | —（Android 无） | `repair` | 重新配对 | Pair again | C  scope 卡内动作；Android 同卡用 `panel_retry` |
+| `copy_buttons` | —（Android 无） | `copy` + `copied`（复合） | 复制 / 已复制 | Copy / Copied | Android 命令行用 `SelectionContainer` 直接可选，无复制按钮 |
+| `address_masked` | —（Android 无） | `addressMasked` | 伴侣地址已隐藏 | Companion address hidden | Android 设置页以掩码文本展示地址，无独立 key |
+| `offline_next` | —（Android 无） | `offlineNext` | 请在电脑上打开 NetSight 伴侣，并检查头显到电脑的通道（隧道或局域网）。 | Open the NetSight companion on the computer and check the headset-to-computer channel (tunnel or LAN). | Web 断线 alert 卡内具体下一步；Android 断线卡复用 `panel_error_network` |
+| `language_switch_aria` | —（Android 无） | `languageSwitch` | English（中文界面按钮 aria） | 简体中文（英文界面按钮 aria） | 语言钮 aria-label；Android 按钮可见短标为 `panel_language_short`（`EN/中`） |
+| `forgetting` | `panel_forgetting` | —（Web 独有无） | 正在解除配对… | Removing pairing… | Android 解除配对进行态 |
+| `channel_checking` | `panel_channel_checking` | — | 正在检测到头显到电脑的通道… | Checking the channel to the computer… | Android 首跑通道检测态 |
+| `channel_ready` | `panel_channel_ready` | — | 已检测到电脑通道 · 可一键配对 | Channel to the computer is ready · one-tap pairing available | Android 通道就绪态 |
+| `channel_missing` | `panel_channel_missing` | `channelMissing` + `channelHint`（复合） | 未检测到头显到电脑的通道 + 指引长文 | No headset-to-computer channel detected + hint | B 把标题与指引合为一条；C 拆标题/正文 |
+| `col_time_alias` | `panel_col_time` | —（别名 → `received`） | 时间 | Time | 紧凑表头；与 `panel_received`/Web `received` 同义 |
+| `col_cpu_alias` | `panel_col_cpu` | —（别名 → `cpu`） | CPU | CPU | 紧凑表头短名 |
+| `col_ram_alias` | `panel_col_ram` | —（别名 → `ram`） | 内存 | Memory | 紧凑表头短名 |
+| `col_gpu_alias` | `panel_col_gpu` | —（别名 → `gpu`） | GPU | GPU | 紧凑表头短名 |
+| `how_to_connect` | `panel_how_to_connect` | `howToConnect` | 如何连接 | How to connect |  |
+| `help_intro` | `panel_help_intro` | — | 在电脑上执行以下任一命令。桥默认监听 9477 端口，命令会把该端口转发到头显的环回地址。 | Run one of these on the computer. The bridge listens on port 9477; the command forwards that port to the headset loopback. | Android 帮助区引言；Web 帮助组件无对应字典键 |
+| `help_tunnel_label` | `panel_help_tunnel_label` | `commandTunnel` | 隧道工具（推荐）/ 隧道工具 | Tunnel tool (recommended) / Tunnel tool | 标签语义一致，平台微调 |
+| `help_tunnel_cmd` | `panel_help_tunnel_cmd` | —（不可翻译常量） | `spacepro netdeck tunnel --port 9477` | 同左 | Web 同名命令内联在 `TUNNEL_COMMANDS`，不进 strings；跨端一致性由契约与测试钉住 |
+| `help_adb_label` | `panel_help_adb_label` | `commandAdb` | ADB 反向 | ADB reverse |  |
+| `help_adb_cmd` | `panel_help_adb_cmd` | —（不可翻译常量） | `adb reverse tcp:9477 tcp:9477` | 同左 | 四表面同一字符串 |
+| `help_ssh_label` | `panel_help_ssh_label` | `commandSsh` | SSH 反向 | SSH reverse |  |
+| `help_ssh_cmd` | `panel_help_ssh_cmd` | —（不可翻译常量） | `ssh -fN -R 9477:127.0.0.1:9477 spacepro` | 同左 | Android 展示后台变体 `-fN`；Web 可复制行用前台 `-N`（组件测试钉死）；均为有效形态，见 C-T31 契约第 4 节 |
+| `language_short` | `panel_language_short` | —（Web 短标硬编码 `EN`/`中`） | EN/中 | EN/中 | Globe 图标 + 短标按钮 |
+| `nav_landmark` | `panel_nav_landmark` | `navLabel` | 面板操作 | Panel actions | nav 地标 aria |
+| `liquid_glass` | `panel_liquid_glass` | `glass` | 液态玻璃 | Liquid glass | 玻璃开关可见标签 |
+| `step_1` | `panel_step_1` | `step1` | 两端三步引导（措辞平台微调，语义一致） | three-step guidance | 文案以第 6.2 节/C 表为 canonical；B 为更短句式，key 映射与中英 parity 由门禁覆盖 |
+| `step_2` | `panel_step_2` | `step2` | 同上 | 同上 |  |
+| `step_3` | `panel_step_3` | `step3` | 同上 | 同上 |  |
+| `hint_address` | `panel_hint_address` | `addressHint` | 地址格式常驻提示 | address format hint | T31 新增 |
+| `hint_address_invalid` | `panel_hint_address_invalid` | `addressInvalid` | 地址非法内联错误 | invalid address inline error |  |
+| `hint_code` | `panel_hint_code` | `codeHint` | 六位码常驻提示 | code format hint |  |
+| `hint_code_incomplete` | `panel_hint_code_incomplete` | `codeIncomplete` | 还需 `%1$d` 位 / `{n}` 位 | `%1$d` more / `{n}` more | 占位模板按端约定；脚本只校验同端中英占位一致 |
+| `hint_cta_need_fields` | `panel_hint_cta_need_fields` | `ctaNeedFields` | 主 CTA 禁用原因 | CTA disabled reason |  |
 
 ## 4. 机器可读映射（脚本唯一数据源）
 
@@ -227,7 +268,7 @@ python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v
     {
       "id": "settings",
       "android": "panel_settings",
-      "web": "options"
+      "web": "settings"
     },
     {
       "id": "forget",
@@ -298,6 +339,186 @@ python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v
       "id": "missed",
       "android": "panel_missed",
       "web": "missed"
+    },
+    {
+      "id": "legacy_options_deprecated",
+      "android": null,
+      "web": "options"
+    },
+    {
+      "id": "scope_repair",
+      "android": null,
+      "web": "repair"
+    },
+    {
+      "id": "copy_buttons",
+      "android": null,
+      "web": [
+        "copy",
+        "copied"
+      ]
+    },
+    {
+      "id": "address_masked",
+      "android": null,
+      "web": "addressMasked"
+    },
+    {
+      "id": "offline_next",
+      "android": null,
+      "web": "offlineNext"
+    },
+    {
+      "id": "language_switch_aria",
+      "android": null,
+      "web": "languageSwitch"
+    },
+    {
+      "id": "error_scope",
+      "android": "panel_error_scope",
+      "web": [
+        "scopeTitle",
+        "scopeBody",
+        "scopeForm"
+      ]
+    },
+    {
+      "id": "forgetting",
+      "android": "panel_forgetting",
+      "web": null
+    },
+    {
+      "id": "channel_checking",
+      "android": "panel_channel_checking",
+      "web": null
+    },
+    {
+      "id": "channel_ready",
+      "android": "panel_channel_ready",
+      "web": null
+    },
+    {
+      "id": "channel_missing",
+      "android": "panel_channel_missing",
+      "web": [
+        "channelMissing",
+        "channelHint"
+      ]
+    },
+    {
+      "id": "col_time_alias",
+      "android": "panel_col_time",
+      "web": null
+    },
+    {
+      "id": "col_cpu_alias",
+      "android": "panel_col_cpu",
+      "web": null
+    },
+    {
+      "id": "col_ram_alias",
+      "android": "panel_col_ram",
+      "web": null
+    },
+    {
+      "id": "col_gpu_alias",
+      "android": "panel_col_gpu",
+      "web": null
+    },
+    {
+      "id": "how_to_connect",
+      "android": "panel_how_to_connect",
+      "web": "howToConnect"
+    },
+    {
+      "id": "help_intro",
+      "android": "panel_help_intro",
+      "web": null
+    },
+    {
+      "id": "help_tunnel_label",
+      "android": "panel_help_tunnel_label",
+      "web": "commandTunnel"
+    },
+    {
+      "id": "help_tunnel_cmd",
+      "android": "panel_help_tunnel_cmd",
+      "web": null
+    },
+    {
+      "id": "help_adb_label",
+      "android": "panel_help_adb_label",
+      "web": "commandAdb"
+    },
+    {
+      "id": "help_adb_cmd",
+      "android": "panel_help_adb_cmd",
+      "web": null
+    },
+    {
+      "id": "help_ssh_label",
+      "android": "panel_help_ssh_label",
+      "web": "commandSsh"
+    },
+    {
+      "id": "help_ssh_cmd",
+      "android": "panel_help_ssh_cmd",
+      "web": null
+    },
+    {
+      "id": "language_short",
+      "android": "panel_language_short",
+      "web": null
+    },
+    {
+      "id": "nav_landmark",
+      "android": "panel_nav_landmark",
+      "web": "navLabel"
+    },
+    {
+      "id": "liquid_glass",
+      "android": "panel_liquid_glass",
+      "web": "glass"
+    },
+    {
+      "id": "step_1",
+      "android": "panel_step_1",
+      "web": "step1"
+    },
+    {
+      "id": "step_2",
+      "android": "panel_step_2",
+      "web": "step2"
+    },
+    {
+      "id": "step_3",
+      "android": "panel_step_3",
+      "web": "step3"
+    },
+    {
+      "id": "hint_address",
+      "android": "panel_hint_address",
+      "web": "addressHint"
+    },
+    {
+      "id": "hint_address_invalid",
+      "android": "panel_hint_address_invalid",
+      "web": "addressInvalid"
+    },
+    {
+      "id": "hint_code",
+      "android": "panel_hint_code",
+      "web": "codeHint"
+    },
+    {
+      "id": "hint_code_incomplete",
+      "android": "panel_hint_code_incomplete",
+      "web": "codeIncomplete"
+    },
+    {
+      "id": "hint_cta_need_fields",
+      "android": "panel_hint_cta_need_fields",
+      "web": "ctaNeedFields"
     }
   ]
 }
@@ -312,6 +533,8 @@ python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v
 5. 文案中不得出现第三方派生品牌词（词表见 `.github/scripts/ip_word_audit.py`）或真实人名/设备名/IP/序列号（见 `.github/scripts/zero_leak_audit.py`）。
 
 ## 6. 集成待并入队列（B/C 第 1 轮已在各自分支提交，合并后必须扩展本映射）
+
+> **集成完成（2026-12-04，集成分支 `claude/ns-xr-iterate`）**：A–E 五区已按序 `--no-ff` 合并；第 6.1/6.2 节列出的 28 个 B key 与 26 个 C key 已全部按第 4 节同一 schema 补入映射（JSON 共 76 条 entry，覆盖 Android 70/70、Web 68/68），`python3 .github/scripts/i18n_check.py` 退出 0，`test_i18n_check.py` 9/9 通过。结构项处置：`panel_settings` 改指中性 `settings`，旧 Web 死键 `options` 以 `legacy_options_deprecated`（`android: null`）覆盖；`panel_col_*` 表头别名以 `web: null` 条目覆盖；`panel_error_scope` 复合映射 C 的 `scopeTitle/scopeBody/scopeForm`，`repair`/`copy`/`copied`/`addressMasked`/`offlineNext`/`languageSwitch` 列为 Web 独有；三条命令常量的 Android XML key 以 `web: null` 收录（Web 内联 `TUNNEL_COMMANDS`，跨端一致性由组件测试与契约钉住）。下文队列原文保留作为并入来源记录。
 
 以下 key 在 E 基线尚不存在，故不在第 4 节 JSON 中；集成 A–D 分支后，由集成阶段（或 E 区下一轮）把它们按同一格式补入 JSON 与第 3 节表格，并让 `i18n_check.py` 在合并树上复跑绿灯。跨区接缝说明另见 `docs/iterate/contracts/E-T31-i18n-key-table.md`。
 
