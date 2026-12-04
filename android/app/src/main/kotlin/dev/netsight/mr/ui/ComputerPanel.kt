@@ -67,14 +67,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-private val Ink = Color(0xFF202522)
+internal val Ink = Color(0xFF202522)
 private val Secondary = Color(0xFF545A57)
 private val Separator = Color(0xFFD5DAD6)
 private val Field = Color(0xFFF0F2F0)
 private val Tint = Color(0xFF39705A)
 private val ContentSurface = Color(0xFFFCFDFB)
 private val WindowShape = RoundedCornerShape(28.dp)
-private enum class PanelPage { Home, Settings, Pair, History }
+private enum class PanelPage { Home, Settings, Pair, History, Network }
 
 private fun errorMessage(error: Exception, pairing: Boolean): Int = when {
     error is HostHttpException && error.status == 429 -> R.string.panel_error_limit
@@ -112,6 +112,7 @@ fun ComputerPanel() {
     var history by remember(session) { mutableStateOf(emptyList<HostSample>()) }
     val lastSample = history.firstOrNull { it.readings != null }
     var readError by remember(session) { mutableStateOf<Int?>(null) }
+    var lastNetworkCheck by remember { mutableStateOf<CompletedCheck?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(session, reload) {
@@ -135,7 +136,7 @@ fun ComputerPanel() {
                     manual = paired.baseUrl != NetDeckBridgeClient.DEFAULT_LOOPBACK_URL
                     session = null
                     pairingError = message
-                    page = PanelPage.Pair
+                    if (page != PanelPage.Network) page = PanelPage.Pair
                     return@LaunchedEffect
                 }
                 history = history.withSample(HostSample(System.currentTimeMillis(), null))
@@ -175,7 +176,7 @@ fun ComputerPanel() {
         }
     }
 
-    val screen = if (session == null && page != PanelPage.Settings) PanelPage.Pair else page
+    val screen = if (session == null && (page == PanelPage.Home || page == PanelPage.History)) PanelPage.Pair else page
     val scrolling = key(screen) { rememberScrollState() }
     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(
@@ -239,6 +240,10 @@ fun ComputerPanel() {
                             code = ""
                             pairingError = null
                         }
+                        PanelButton(res.getString(R.string.net_title), enabled = !pairing) {
+                            code = ""
+                            page = PanelPage.Network
+                        }
                         if (session != null) {
                             PanelButton(res.getString(R.string.panel_cancel), enabled = !pairing) {
                                 page = PanelPage.Settings
@@ -273,6 +278,7 @@ fun ComputerPanel() {
                             if (computer != null) Detail(res.getString(R.string.panel_stale))
                             PanelButton(res.getString(R.string.panel_retry), primary = true) { reload++ }
                         }
+                        PanelButton(res.getString(R.string.net_title)) { page = PanelPage.Network }
                         if (computer != null) {
                             Metrics(computer, res, locale) { page = PanelPage.History }
                         } else if (history.isNotEmpty()) {
@@ -280,6 +286,11 @@ fun ComputerPanel() {
                         }
                     }
                     PanelPage.History -> SampleHistory(history, res, locale) { page = PanelPage.Home }
+                    PanelPage.Network -> HeadsetNetworkPanel(
+                        res, locale, lastNetworkCheck,
+                        onCompleted = { lastNetworkCheck = it },
+                        onBack = { page = PanelPage.Home },
+                    )
                     PanelPage.Settings -> {
                         Title(res.getString(R.string.panel_settings))
                         session?.let { Detail(Uri.parse(it.baseUrl).host.orEmpty()) }
@@ -483,15 +494,15 @@ private fun Meter(metric: HostMetric, res: Resources, locale: Locale, modifier: 
 }
 
 @Composable
-private fun Title(label: String) = Text(label, color = Ink, fontWeight = FontWeight.SemiBold,
+internal fun Title(label: String) = Text(label, color = Ink, fontWeight = FontWeight.SemiBold,
     fontSize = 34.sp, lineHeight = 42.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 
 @Composable
-private fun Detail(label: String, alert: Boolean = false) = Text(label, fontSize = 18.sp, lineHeight = 26.sp,
+internal fun Detail(label: String, alert: Boolean = false) = Text(label, fontSize = 18.sp, lineHeight = 26.sp,
     color = if (alert) Color(0xFF863C21) else Secondary)
 
 @Composable
-private fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(Separator))
+internal fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(Separator))
 
 @Composable
 private fun PanelField(label: String, value: String, secret: Boolean = false, enabled: Boolean, onChange: (String) -> Unit) {
@@ -514,7 +525,7 @@ private fun PanelField(label: String, value: String, secret: Boolean = false, en
 }
 
 @Composable
-private fun PanelButton(label: String, primary: Boolean = false, enabled: Boolean = true, icon: Int? = null, onClick: () -> Unit) {
+internal fun PanelButton(label: String, primary: Boolean = false, enabled: Boolean = true, icon: Int? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()

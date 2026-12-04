@@ -13,8 +13,10 @@ android {
         applicationId = "dev.netsight.mr"
         minSdk = 32
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        testApplicationId = "dev.netsight.mr.networkcheck"
+        testInstrumentationRunner = "dev.netsight.mr.network.HeadsetNetworkSmokeRunner"
 
         ndk {
             abiFilters.add("arm64-v8a")

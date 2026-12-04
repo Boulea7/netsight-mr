@@ -1,0 +1,166 @@
+package dev.netsight.mr.ui
+
+import android.content.res.Resources
+import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import com.pico.spatial.ui.design.Text
+import dev.netsight.mr.R
+import dev.netsight.mr.network.*
+import java.text.DateFormat
+import java.text.NumberFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+internal data class CompletedCheck(val at: Long, val result: HeadsetCheckResult)
+
+@Composable
+internal fun HeadsetNetworkPanel(res: Resources, locale: Locale, previous: CompletedCheck?,
+    onCompleted: (CompletedCheck) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val manager = remember { context.getSystemService(ConnectivityManager::class.java) }
+    val wifi = remember { context.getSystemService(WifiManager::class.java) }
+    val probe = remember { PublicNetworkProbe() }
+    var result by remember { mutableStateOf(previous?.result) }
+    var finishedAt by remember { mutableStateOf(previous?.at) }
+    var stopped by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val owner = LocalView.current.findViewTreeLifecycleOwner()
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && job != null) {
+                stopped = true
+                job?.cancel()
+            }
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
+
+    Title(res.getString(R.string.net_title))
+    Detail(res.getString(R.string.net_intro))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (job == null) {
+            PanelButton(res.getString(if (result == null) R.string.net_start else R.string.net_again), primary = true) {
+                if (job != null) return@PanelButton
+                stopped = false
+                finishedAt = null
+                result = null
+                val check = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        runHeadsetCheck({ appPath(manager, wifi) }, ::resolveStore, probe) { result = it }
+                        result?.let {
+                            val at = System.currentTimeMillis()
+                            finishedAt = at
+                            onCompleted(CompletedCheck(at, it))
+                        }
+                    } finally {
+                        job = null
+                    }
+                }
+                job = check
+                check.start()
+            }
+        } else PanelButton(res.getString(R.string.net_stop), primary = true) {
+            stopped = true
+            job?.cancel()
+        }
+        PanelButton(res.getString(R.string.net_back), onClick = onBack)
+    }
+    if (stopped) Detail(res.getString(R.string.net_stopped))
+    finishedAt?.let {
+        Detail(res.getString(R.string.net_completed, DateFormat.getTimeInstance(DateFormat.MEDIUM, locale).format(Date(it))))
+    }
+    val current = result ?: return
+    NetworkLine(res.getString(R.string.net_route), res.getString(when (current.path.transport) {
+        AppTransport.Vpn -> R.string.net_vpn
+        AppTransport.Wifi -> R.string.net_wifi
+        AppTransport.Ethernet -> R.string.net_ethernet
+        AppTransport.Cellular -> R.string.net_cell
+        AppTransport.Other -> R.string.net_other
+        AppTransport.Unknown -> R.string.net_unknown
+        AppTransport.Offline -> R.string.net_offline
+    }) + if (current.path.systemProxy) res.getString(R.string.net_proxy) else "")
+    if (current.networkChanged) {
+        Detail(res.getString(R.string.net_changed), alert = true)
+        return
+    }
+    if (current.path.transport == AppTransport.Offline) {
+        Detail(res.getString(R.string.net_offline_hint), alert = true)
+        return
+    }
+    val format = remember(locale) { NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 } }
+    if (current.path.wifiRxMbps != null || current.path.transport in setOf(AppTransport.Vpn, AppTransport.Wifi)) {
+        val link = current.path.wifiRxMbps?.let { res.getString(R.string.net_link_value, format.format(it)) }
+            ?: res.getString(R.string.net_unknown)
+        NetworkLine(res.getString(R.string.net_link), link)
+    }
+    Divider()
+    fun detail(reading: NetworkReading?, value: (NetworkReading) -> String) = when {
+        reading == null -> res.getString(if (job == null) R.string.net_unmeasured else R.string.net_pending)
+        reading.issue == null -> value(reading)
+        else -> issueText(res, reading)
+    }
+    NetworkLine(res.getString(R.string.net_dns), detail(current.dns) { res.getString(R.string.net_dns_ok, it.elapsedMs) })
+    NetworkLine(res.getString(R.string.net_https), detail(current.store) { res.getString(R.string.net_store_ok, it.elapsedMs) })
+    NetworkLine(res.getString(R.string.net_download), detail(current.download) {
+        val speed = it.megabitsPerSecond
+        if (speed != null) res.getString(R.string.net_speed, format.format(speed), it.elapsedMs)
+        else res.getString(R.string.net_speed_below_clock)
+    })
+    Detail(res.getString(when {
+        current.store?.issue == null && current.store != null && current.dns?.issue != null -> R.string.net_dns_split
+        current.store?.issue != null && current.download?.issue == null && current.download != null -> R.string.net_store_split
+        current.download?.issue != null && current.store?.issue == null && current.store != null -> R.string.net_download_split
+        else -> R.string.net_scope
+    }))
+}
+
+@Composable
+private fun NetworkLine(label: String, value: String) {
+    BoxWithConstraints(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        if (maxWidth >= 470.dp) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(label, modifier = Modifier.width(180.dp), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Detail(value)
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Detail(value)
+            }
+        }
+    }
+}
+
+private fun issueText(res: Resources, reading: NetworkReading) = when (reading.issue) {
+    CheckIssue.Timeout -> res.getString(R.string.net_timeout)
+    CheckIssue.Dns -> res.getString(R.string.net_unresolved)
+    CheckIssue.Tls -> res.getString(R.string.net_tls_issue)
+    CheckIssue.Http -> res.getString(R.string.net_http_issue, reading.status)
+    CheckIssue.UnexpectedReply -> res.getString(R.string.net_reply_issue)
+    CheckIssue.Range -> res.getString(R.string.net_range_issue)
+    CheckIssue.Incomplete -> res.getString(R.string.net_incomplete)
+    else -> res.getString(R.string.net_connect_issue)
+}
