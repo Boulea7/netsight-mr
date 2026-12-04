@@ -20,6 +20,12 @@ Windows 用户可在 `bridge` 目录运行 `go build -o netdeck-bridge.exe ./cmd
 
 The native PICO and WebSpatial clients open directly to the paired computer. Both read system metrics, mark stale samples during a disconnection, and offer an English language switch in the header. New companion builds grant the panel only `host:read` access through `GET /api/v1/host`. Older v0.2 companions can still supply the host portion of their existing authenticated status response.
 
+## 隐私与数据 / Privacy & Data
+
+NetSight MR 不运营云端服务、不注册账号、不内置广告或数据分析 SDK，也不使用头显相机与麦克风；眼动和手部数据只在头显内存中用于交互。配对令牌保存在 Android EncryptedSharedPreferences（AES256-GCM），桥接状态目录为 `0700`、凭据文件为 `0600`；数据只在您的头显、您自己的电脑与局域网设备之间流动。完整中英双语隐私政策见 [PRIVACY.md](PRIVACY.md)。其中运营主体与联系邮箱为待用户提供的占位项（对应发布事项 U6），托管为大陆可稳定访问的隐私 URL 后填入 PICO 商店表单。
+
+NetSight MR operates no cloud service, accounts, advertising or analytics SDKs, and never uses the headset camera or microphone; eye and hand data stays in headset memory for interaction only. Pairing tokens live in Android EncryptedSharedPreferences (AES256-GCM), the bridge state directory is mode `0700` and credential files are mode `0600`; data flows only between your headset, your own computer and your LAN devices. The full bilingual privacy policy is in [PRIVACY.md](PRIVACY.md). The operator entity and contact email there are placeholders to be supplied by the maintainer (release item U6); the hosted, stably accessible privacy URL is then entered in the PICO store forms.
+
 <details>
 <summary>v0.2.0 已发布版本、旧版截图和 Web 客户端历史资料 · Earlier release</summary>
 
