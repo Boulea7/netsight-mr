@@ -153,6 +153,10 @@ jobs:
         run: python3 .github/scripts/i18n_check.py
       - name: Run i18n checker unit tests (T31)
         run: python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v
+      - name: Validate store assets and R1001 icon contract (T28)
+        run: |
+          python3 .github/scripts/asset_audit.py
+          python3 -m unittest discover -s .github/scripts -p 'test_asset_audit.py' -v
       - name: Run media OCR/PII visual gate (F acceptance script when present)
         run: |
           if [ -f acceptance/scripts/ocr_media_audit.py ]; then

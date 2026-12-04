@@ -27,7 +27,9 @@ The native PICO and WebSpatial clients open directly to the paired computer pane
 | ![NetSight ComputerPanel connect screen on PICO Space Pro](docs/media/paired-computer-headset.webp) | ![NetSight system status: CPU, RAM and GPU readings](docs/media/host-metrics-headset.webp) |
 | 主 CTA「连接此电脑」走已有 USB/无线通道；次级「使用配对码」输入地址与六位码 | CPU/内存有读数、GPU 缺测时明确显示「暂无读数」，不伪造 0 或 100 |
 
-更多读数回放见上方 `windows-samples-decimal.webp` 与 `docs/media/windows-recent-samples.webp`。商店级 2560×1440 真机截图与视频由验收窗口（T06/T33）拍摄后在 T28 入库；仓内 `docs/media/` 现有图片均为脱敏后的当前面板与读数画面。
+更多读数回放见上方 `windows-samples-decimal.webp` 与 `docs/media/windows-recent-samples.webp`。T28 已用仓内脱敏的当前面板真实画面与 R1001 图标重建商店营销素材：2560×1440 宽海报 `android/assets/store/landscape-2560x1440.jpg`、1024×1024 方海报 `square-poster-1024x1024.jpg`、视频封面 `video-cover-2560x1440.jpg` 与 1024 JPG 商店图标 `icon-1024.jpg`；来源 SHA、规格、OCR 结论与复跑命令见 [docs/STORE_ASSETS_MANIFEST.md](docs/STORE_ASSETS_MANIFEST.md)，`asset_audit` 门禁与 vibelab 检查通过（PASS 20 / FAIL 3，剩余仅 T33 详情图）。4–7 张 2560×1440 **真机详情截图**与 ≤3 分钟演示视频仍由验收窗口（T06/T33）拍摄、脱敏并 OCR 双检后入库，清单中 `detail-home/history/settings` 三个槽位为 `pending-t33`，不得以渲染图冒充。仓内 `docs/media/` 现有图片均为脱敏后的当前面板与读数画面。
+
+T28 rebuilt the store marketing assets from the repository's own OCR-clean current-panel captures and the R1001 icon (`android/assets/store/`: 2560×1440 landscape poster, 1024×1024 Square Program poster, video cover, 1024 JPG store icon); provenance hashes and audit evidence are in [docs/STORE_ASSETS_MANIFEST.md](docs/STORE_ASSETS_MANIFEST.md). The 4–7 real-headset 2560×1440 detail screenshots and the ≤3-minute video remain owned by the T06/T33 device window (`pending-t33` slots); rendered stand-ins must not be submitted as device captures.
 
 ## 隐私与数据 / Privacy & Data
 
@@ -114,7 +116,7 @@ make audit         # .github/scripts/zero_leak_audit.py 密钥/IP/序列号/违�
 make lint-spatial  # 可选：pico-space-pro-kit 的 spatial-lint（web/ 与 android/）
 ```
 
-本轮迭代的测试基线（2026-12-04 本机复跑）：Go 12 个 internal 包 `go test -race` 全 ok；Web Vitest 32+ 用例与 `tsc --noEmit` 通过；Android `testDebugUnitTest` 25 个 JVM 用例通过；`zero_leak_audit.py` 190+ 文件通过；`vibelab_check.py` 对 `android/` 工程根的结构/契约/APK 16KB 检查通过（商店素材项待 T28）。
+本轮迭代的测试基线（2026-12-04 本机复跑）：Go 12 个 internal 包 `go test -race` 全 ok；Web Vitest 32+ 用例与 `tsc --noEmit` 通过；Android `testDebugUnitTest` 25 个 JVM 用例通过；`zero_leak_audit.py` 190+ 文件通过；`vibelab_check.py` 对 `android/` 工程根的结构/契约/APK 16KB 检查通过；T28 后宽海报与方海报素材项转 PASS（PASS 20 / WARN 0 / FAIL 3，剩余 3 项为 T33 真机详情图）。
 
 ## 文档与技能 / Documentation
 
