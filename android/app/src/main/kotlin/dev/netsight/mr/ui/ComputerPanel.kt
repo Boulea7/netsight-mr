@@ -1,9 +1,12 @@
 package dev.netsight.mr.ui
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -103,6 +106,8 @@ fun ComputerPanel() {
 
     var session by remember { mutableStateOf(store.load()) }
     var page by rememberSaveable { mutableStateOf(PanelPage.Home) }
+    // Page from which Settings was opened, so platform back returns to the source screen.
+    var settingsReturn by remember { mutableStateOf(PanelPage.Home) }
     var manual by rememberSaveable { mutableStateOf(false) }
     var address by remember { mutableStateOf(session?.baseUrl.orEmpty()) }
     var code by remember { mutableStateOf("") }
@@ -209,6 +214,34 @@ fun ComputerPanel() {
 
     val screen = if (session == null && (page == PanelPage.Home || page == PanelPage.History)) PanelPage.Pair else page
     val scrolling = key(screen) { rememberScrollState() }
+    // Platform back (PICO controller Y/B and system back) follows the pure PanelNavigation rules.
+    // For the Exit target the callback is disabled, so the dispatcher falls through to finishing
+    // the activity instead of trapping the user inside the panel (review B4 / T04).
+    val backTarget = PanelNavigation.backTarget(
+        page = page,
+        hasSession = session != null,
+        changeFormOpen = changeFormOpen,
+        settingsReturn = settingsReturn,
+    )
+    val hostContext = LocalContext.current
+    val backActivity = remember(hostContext) { hostContext.findComponentActivity() }
+    DisposableEffect(backTarget, backActivity) {
+        val activity = backActivity
+        if (activity == null) return@DisposableEffect onDispose { }
+        val callback = object : OnBackPressedCallback(backTarget !is PanelBackTarget.Exit) {
+            override fun handleOnBackPressed() {
+                when (val target = backTarget) {
+                    is PanelBackTarget.GoTo -> {
+                        if (target.page == PanelPage.Settings) changeFormOpen = false
+                        page = target.page
+                    }
+                    PanelBackTarget.Exit -> Unit
+                }
+            }
+        }
+        activity.onBackPressedDispatcher.addCallback(activity, callback)
+        onDispose { callback.remove() }
+    }
     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(
             Modifier.fillMaxWidth().toolbarSurface(solid).padding(horizontal = 22.dp, vertical = 4.dp),
@@ -223,6 +256,7 @@ fun ComputerPanel() {
                 PanelButton(res.getString(R.string.panel_settings), enabled = !pairing && !forgetting, icon = R.drawable.panel_settings_2) {
                     code = ""
                     changeFormOpen = false
+                    settingsReturn = screen
                     page = PanelPage.Settings
                 }
             }
@@ -397,6 +431,13 @@ internal fun displaySystem(os: String): String {
         "386" -> "$name · x86"
         else -> "$name · $arch"
     }
+}
+
+/** Walks the ContextWrapper chain to the hosting ComponentActivity (PICO Spatial activity base). */
+private tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
+    is ComponentActivity -> this
+    is ContextWrapper -> baseContext.findComponentActivity()
+    else -> null
 }
 
 @Composable
