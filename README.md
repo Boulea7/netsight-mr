@@ -46,15 +46,12 @@ The native PICO and WebSpatial clients open directly to the paired computer. Bot
 
 <!-- MEDIA_SLOT:HERO_PREVIEW_START -->
 <p align="center">
-  <img src="docs/media/preview.webp" alt="NetSight MR live on PICO Space Pro — real LAN Kiroshi Tactical Grid and live CPU/GPU telemetry" width="100%" />
+  <img src="docs/media/preview.webp" alt="Archived NetSight MR legacy HUD capture on PICO Space Pro with personal device names redacted" width="100%" />
 </p>
 
-| Live Kiroshi Optics Tactical Grid / 实景义眼战术网格 | Stage 0 Guided Live LAN Wizard / 阶段 0 四步真实联机向导 |
-| :---: | :---: |
-| ![NetSight MR Kiroshi Tactical Grid on PICO Space Pro](docs/media/optics-hud.png) | ![NetSight MR Stage 0 Guided Onboarding Wizard on PICO Space Pro](docs/media/onboarding-stage0.png) |
-| Non-overlapping 2-col Kiroshi Grid over live radar sweep with real LAN devices (`Q990H`, AirPlay, SSH) and live `CPU`/`GPU` telemetry | Zero-toy 4-stage live onboarding (`NsdManager` + 1-tap `127.0.0.1:9477` bridge auto-pair, Protocol Hubs & Pin to Reality) |
+> The animated preview above is the archived v0.2 legacy HUD capture with personal device names redacted in every frame (frame extraction plus OCR re-check, see [`docs/MEDIA_PRIVACY_HANDOFF.md`](docs/MEDIA_PRIVACY_HANDOFF.md)). The static legacy HUD screenshots and showcase banners that had the old third-party-derived theme word baked into their pixels were removed from the tree in the media-privacy cleanup; current-entry ComputerPanel captures replace them in the store asset pass (T28). The preview still depicts the archived legacy HUD and will be replaced by current-panel media in the README narrative pass (T26).
 
-🎬 **Full 1080p H.264 VR Showcase Video**: [`netsight-mr-v0.2.0-showcase.mp4`](https://github.com/Boulea7/netsight-mr/releases/download/v0.2.0/netsight-mr-v0.2.0-showcase.mp4)
+🎬 **Full 1080p H.264 VR Showcase Video (v0.2.0 Release asset; replacement pending authorized clean re-encode)**: [`netsight-mr-v0.2.0-showcase.mp4`](https://github.com/Boulea7/netsight-mr/releases/download/v0.2.0/netsight-mr-v0.2.0-showcase.mp4)
 <!-- MEDIA_SLOT:HERO_PREVIEW_END -->
 
 ---

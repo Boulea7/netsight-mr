@@ -45,7 +45,7 @@
 ## 4. Vibe Lab Media & Verification Asset Checklist
 
 - [x] `PXRC-Package-R1001` 3-layer `1024×1024` icon (`icon_3d_layer_0/1/2.png` + `icon_3d_sdf_0/1/2.png`, `layer_0` `circleMinA == 255`)
-- [x] `2560×1440` Wide Showcase Banner (`android/assets/banner-wide-2560x1440.png`) derived from verified privacy-scrubbed real on-headset capture (`spacepro system preflight` 5/5 OK)
-- [x] `1024×1024` Square Showcase Banner (`android/assets/banner-square-1024x1024.png`) derived from verified privacy-scrubbed real on-headset capture (`spacepro system preflight` 5/5 OK)
-- [x] Real on-headset privacy-scrubbed VR/MR demo MP4 (`netsight-mr-v0.2.0-showcase.mp4`, `1920×1080 @ 30fps`) attached to GitHub Release `v0.2.0` + `<1.8 MB` animated WebP preview (`docs/media/preview.webp`) embedded in `README.md`
-- [x] `spacepro system preflight` (5/5 OK), `spatial-lint --strict` (33 files, 0/0), & zero-leak privacy audit passed
+- [ ] `2560×1440` Wide Showcase Banner — the legacy `android/assets/banner-wide-2560x1440.png` was removed in the T09 media-privacy cleanup because the old third-party-derived theme word was baked into its pixels; rebuild from current-entry real captures in T28 (2560×1440 JPG, form ≤2 MB / review ≤5 MB)
+- [ ] `1024×1024` Square Showcase Banner — legacy `android/assets/banner-square-1024x1024.png` removed for the same reason; T28 rebuild to the same spec
+- [~] Animated WebP preview (`docs/media/preview.webp`) replaced with the frame-redacted capture from the local redact branch (blob `0ea84c9b`); all 50 frames pass OCR with no personal device names. It still depicts the archived legacy HUD and is superseded by current-panel media in T26/T28. The v0.2.0 Release MP4 (`netsight-mr-v0.2.0-showcase.mp4`, first frames contain the same real device names) is a published external asset and must be replaced only after user authorization (U2); see `docs/MEDIA_PRIVACY_HANDOFF.md`
+- [x] `spacepro system preflight` (5/5 OK), `spatial-lint --strict` (33 files, 0/0), & zero-leak privacy audit passed (historical v0.2 evidence; re-run against the T09+ tree)
