@@ -36,8 +36,18 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Keep release APK installable for side-load & CI verification when no release keystore env is provided.
-            signingConfig = signingConfigs.getByName("debug")
+            // Vibe Lab signs release APKs with the platform key in the cloud, and the
+            // default local/CI `./gradlew assembleRelease` must not attach any signing
+            // config: AGP then emits app-release-unsigned.apk and the build needs no
+            // keystore or secret. Local headset side-loading only:
+            //   ./gradlew assembleRelease -Pvibelab.localDebugSigning=true
+            // That signs the release variant with the Android debug keystore and emits
+            // app-release.apk. The flag defaults OFF and is never set by CI or the Vibe
+            // Lab cloud build. A real release keystore (keystore.properties or env vars,
+            // never committed; see .gitignore) is wired by the maintainer under U5.
+            if ((project.findProperty("vibelab.localDebugSigning") as? String)?.toBoolean() == true) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 

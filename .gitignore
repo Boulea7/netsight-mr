@@ -34,6 +34,10 @@ android/build/
 android/app/build/
 android/local.properties
 android/captures/
+# Release signing identities and credentials — never commit keystores or passwords (T11/U5)
+*.jks
+*.keystore
+keystore.properties
 *.apk
 *.aab
 *.ap_
