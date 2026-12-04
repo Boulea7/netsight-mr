@@ -140,7 +140,7 @@ func newTestHarness(t *testing.T) *testHarness {
 func TestHealthLiveOnlyLoopbackAutoPairAndCORS(t *testing.T) {
 	h := newTestHarness(t)
 
-	// 1. GET /api/v1/health must report live mode, version 0.2.0, auto_pair_available=true on loopback, NEVER demo_pair_code!
+	// 1. GET /api/v1/health must report live mode, the aligned ServiceVersion (0.3.2, T19), auto_pair_available=true on loopback, NEVER demo_pair_code!
 	resp, err := http.Get(h.ts.URL + "/api/v1/health")
 	if err != nil {
 		t.Fatalf("GET health failed: %v", err)

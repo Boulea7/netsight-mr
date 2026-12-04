@@ -24,8 +24,13 @@ import (
 const (
 	// ServiceName identifies this bridge service in health checks.
 	ServiceName = "netdeck-bridge"
-	// ServiceVersion is the v2 protocol & binary version string.
-	ServiceVersion = "0.2.0"
+	// ServiceVersion is the bridge protocol & binary version string reported by
+	// GET /api/v1/health, the mDNS TXT and `netdeck-bridge --version`. It is
+	// aligned with the Android app versionName in android/app/build.gradle.kts
+	// (E-zone T11 owns Gradle): the 0.3.x line adds the host:read scope and
+	// GET /api/v1/host plus the T01/T13 pairing contract, so older v0.2
+	// clients can distinguish the new protocol surface (T19/M7).
+	ServiceVersion = "0.3.2"
 )
 
 type ctxKeySession struct{}
