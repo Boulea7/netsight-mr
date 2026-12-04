@@ -2,7 +2,7 @@
 
 - 日期：2026-12-04
 - 分区：E（文档 · 合规 · 素材 · 发布工程 · CI）
-- 分支/worktree：`claude/ns-xr-E`（`/Users/ln/Developer/Personal/_wt/netsight/E`），基线 `adb0135`
+- 分支/worktree：`claude/ns-xr-E`（`<E-worktree>`），基线 `adb0135`
 - 对应任务：`NETSIGHT_BACKLOG.md` T09（公开媒体隐私泄露处置）；关联 T08（品牌词改名）、T26（README/技能叙事回归）、T27（CI 视觉/词表闸门）、T28（成套商店素材）、F 区 T33（真机素材拍摄与 OCR 脚本）、用户决策 U2/U3
 - 边界：本轮只做仓内可逆部分。**未改写 Git 历史、未强推、未改 tag、未触碰 GitHub Release 资产、未做任何外部写操作。** 被删除的二进制仍可从 Git 历史与基线提交恢复。
 

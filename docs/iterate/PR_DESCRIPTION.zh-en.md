@@ -60,7 +60,7 @@ Zone summaries: A hardened the Go bridge (revoke, scope errors, one-time tickets
 | Android | `cd android && JAVA_HOME=…temurin-21 ANDROID_HOME=…/Android/sdk ./gradlew :app:testDebugUnitTest :app:lintDebug --offline --max-workers=2` | BUILD SUCCESSFUL；13 个 JUnit 类 **73/73 通过，0 failures/0 errors**；`lintDebug` 无 error（33 条既有 Warning） |
 | Android 计数对账 | `test_count_reconcile.py --android-glob … --min-android 25 --require-android-class HostMonitor --require-android-class ComputerPanel` | PASS（73 tests；HostMonitorTest、ComputerPanelStateTest 标记命中） |
 | Android 打包 | `./gradlew :app:assembleDebug :app:assembleRelease --offline --max-workers=2` | Debug 与默认 unsigned Release APK 构建成功（T11 开关默认不签名） |
-| Python 门禁 | `make audit`（zero-leak + ip-word + entry-guard + i18n-check + asset-audit） | 退出 0：zero-leak 248 文件通过；ip-word 产品树 0 命中；entry guard 通过；i18n 70/70+68/68、76 映射；asset 4 READY / 3 PENDING(T33) |
+| Python 门禁 | `make audit`（zero-leak + ip-word + entry-guard + i18n-check + asset-audit） | 退出 0：zero-leak 249 文件通过（含新增的本机绝对路径规则）；ip-word 产品树 0 命中；entry guard 通过；i18n 70/70+68/68、76 映射；asset 4 READY / 3 PENDING(T33) |
 | 脚本单测 | `python3 -m unittest discover -s .github/scripts -p 'test_*.py'` | **20/20 通过**（i18n 9 + asset 11） |
 | 截图渲染 | `node scripts/iterate_panel_shots.mjs`（无头 Chromium + 生产构建 + 夹具） | 15/15 捕获成功，**0 pageerror**；320/360/940 宽度无横向溢出 |
 
@@ -100,12 +100,12 @@ Note: zone-branch counts (B 76, C 74, D 26) included legacy-stack tests on the `
 - **跨区契约漂移**：并行期契约文件是事实来源；集成已用脚本门禁（i18n/ip/entry/asset/zero-leak/count-reconcile）把接缝固化为可重复检查，CI 的 audit 作业与本说明第 5 节命令一致。
 - **合规命名非法律结论**：改名按工程映射执行，是否满足赛事/商店商标要求需用户结合规则与法务判断（IP_RENAME_MAP 自身声明非法律意见）。
 - **测试环境差异**：本机（darwin/arm64、JDK21、Android SDK 35、Go 1.27、Node 26）全绿；CI（ubuntu、Node 22、Gradle）配置已由 E/T27 对齐且各分区曾在同配置验证，但集成分支尚未在远端 CI 实际运行（未推送）；Windows 专属路径（DACL、Windows 遥测）仅做了交叉编译与字节级/编译测试，真实行为待 Windows 窗口。
-- **工作树依赖**：`web/node_modules` 为从主检出目录 `/Users/ln/Developer/Personal/netsight-mr/web/node_modules` 建立的符号链接（按编排规则未重新安装）；在干净克隆上复跑需 `cd web && npm ci`（`package-lock.json` 已随仓）。
+- **工作树依赖**：`web/node_modules` 为从主检出目录 `<main-checkout>/web/node_modules` 建立的符号链接（按编排规则未重新安装）；在干净克隆上复跑需 `cd web && npm ci`（`package-lock.json` 已随仓）。
 
 ## 9. 复现入口 / Reproduction
 
 ```bash
-git -C /Users/ln/Developer/Personal/_wt/netsight/integrate log --oneline --merges adb0135..HEAD
+git -C <integrate-worktree> log --oneline --merges adb0135..HEAD
 make test          # 等价于 test-bridge / test-web / test-android（Android 请加 --offline --max-workers=2 与 JAVA_HOME/ANDROID_HOME）
 make audit         # 全部 Python 门禁
 python3 .github/scripts/i18n_check.py

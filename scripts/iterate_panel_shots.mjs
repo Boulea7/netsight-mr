@@ -105,7 +105,7 @@ async function shot(name, width, height, setup) {
     await page.waitForTimeout(400)
     const file = path.join(OUT, `${name}.png`)
     await page.screenshot({ path: file, fullPage: true })
-    summary.push({ name, file, pageerrors: errors.length })
+    summary.push({ name, file: path.relative(ROOT, file).split(path.sep).join('/'), pageerrors: errors.length })
     console.log(`shot ${name}.png (${width}x${height}) pageerrors=${errors.length ? errors.slice(0, 2).join(' | ') : 'none'}`)
   } catch (err) {
     summary.push({ name, error: String(err) })

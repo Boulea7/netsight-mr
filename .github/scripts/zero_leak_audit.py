@@ -53,6 +53,10 @@ PATTERNS = [
         re.compile(r"BEGIN (RSA |OPENSSH |EC |DSA )?PRIVATE KEY|ssh-(ed25519|rsa) AAAA"),
     ),
     (
+        "Absolute macOS home path",
+        re.compile(r"/Users/[A-Za-z0-9._-]+/"),
+    ),
+    (
         "Internal corporate URL",
         re.compile(r"bytedance\.larkoffice\.com", re.IGNORECASE),
     ),

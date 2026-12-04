@@ -202,7 +202,7 @@ contact <contact-email>).
 
 ```bash
 # 清单契约
-python3 -I /Users/ln/Developer/Personal/vibelab-starter/tools/vibelab_check.py <E-worktree>/android
+python3 -I ~/Developer/Personal/vibelab-starter/tools/vibelab_check.py <E-worktree>/android
 # 仓内门禁
 python3 .github/scripts/zero_leak_audit.py
 python3 .github/scripts/ip_word_audit.py

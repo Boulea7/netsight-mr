@@ -3,7 +3,7 @@
 - 日期：2026-12-04（E 区第 2 轮）
 - 分区：E（素材工程、图标契约、校验门禁）；4–7 张 2560×1440 **真机详情截图**与 ≤3 分钟演示视频由 F 区 T33 在 PICO Space Pro + Windows 验收窗口拍摄/脱敏，产出后按本清单路径入库并把对应条目 `status` 改为 `ready`、补 `sha256`。
 - 门禁：`.github/scripts/asset_audit.py`（纯标准库；测试 `.github/scripts/test_asset_audit.py`），已接入 CI audit 作业与 `make asset-audit`。默认模式允许 T33 待办条目（PENDING）；发布前用 `--require-complete` 强制全部入库。
-- 规格基准：`/Users/ln/Developer/Personal/vibelab-starter/tools/vibelab_rules.json`（2026-12-04 基线）与 `docs/APP_ICON.md`、`docs/MEDIA_PRIVACY_HANDOFF.md`。
+- 规格基准：`~/Developer/Personal/vibelab-starter/tools/vibelab_rules.json`（2026-12-04 基线）与 `docs/APP_ICON.md`、`docs/MEDIA_PRIVACY_HANDOFF.md`。
 
 ## 1. 本轮入库的设计素材（E 可在无真机条件下完成的部分）
 
@@ -42,7 +42,7 @@
 
 - 对 4 张新 JPG 用 macOS Vision（`VNRecognizeTextRequest`，`zh-Hans`+`en-US`，`.accurate`，语言校正开）OCR：识别文本仅为脚本写入的中英营销文案与源截图中已在 T09 复查过的当前面板文案（NetSight/连接电脑/连接此电脑/使用配对码/取消/系统状态/处理器/内存/图形处理器/43%/62%/0% 等）；**人名、个人设备名、序列号、IP、第三方品牌词 0 命中**；`icon-1024.jpg` 为纯抽象图形，OCR 无文本。OCR 日志在本机临时目录（不入仓）。
 - `python3 .github/scripts/asset_audit.py` 默认模式通过（4 ready + 3 pending）；`python3 -m unittest discover -s .github/scripts -p 'test_asset_audit.py'` 全部通过；变异测试（尺寸不符/超表单体积/SHA 不符/未声明 vibelab 路径）均正确变红。
-- 团队检查器 `python3 -I /Users/ln/Developer/Personal/vibelab-starter/tools/vibelab_check.py android` 复跑：`app.landscape` 与方海报项由 FAIL/WARN 转 PASS；剩余 3 个 FAIL 仅为 T33 详情图缺失（见第 2 节）。
+- 团队检查器 `python3 -I ~/Developer/Personal/vibelab-starter/tools/vibelab_check.py android` 复跑：`app.landscape` 与方海报项由 FAIL/WARN 转 PASS；剩余 3 个 FAIL 仅为 T33 详情图缺失（见第 2 节）。
 
 ## 5. 机器可读清单（asset_audit.py 数据源）
 

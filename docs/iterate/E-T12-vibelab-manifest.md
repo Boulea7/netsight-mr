@@ -2,7 +2,7 @@
 
 - 日期：2026-12-04
 - 分区：E；提交：T12（分支 `claude/ns-xr-E`）
-- 检查器：`/Users/ln/Developer/Personal/vibelab-starter/tools/vibelab_check.py` v1.2.3（规则 `vibelab_rules.json` schema 1.0.0，证据基准 2026-12-04，Python 3.13 标准库，`python3 -I` 运行）
+- 检查器：`~/Developer/Personal/vibelab-starter/tools/vibelab_check.py` v1.2.3（规则 `vibelab_rules.json` schema 1.0.0，证据基准 2026-12-04，Python 3.13 标准库，`python3 -I` 运行）
 - 正确工程根：**`android/`**（含 `settings.gradle.kts`、`gradlew`、`app/`）。待办第五节第 9 条记录的「PASS 2 / WARN 4 / FAIL 5」是把仓库根（NetSight 单仓根，无 Gradle 结构）传给检查器所致；对 `android/` 重跑后结构类项全部 PASS。
 
 ## 1. 修复前基线（T12 改动前，对 `android/`）
@@ -34,8 +34,8 @@ PASS 项含：仓库结构（恰好 1 个 application 模块 `app`）、Wrapper 
 ```bash
 export JAVA_HOME=$HOME/.local/share/mise/installs/java/temurin-21
 export ANDROID_HOME=$HOME/Library/Android/sdk
-python3 -I /Users/ln/Developer/Personal/vibelab-starter/tools/vibelab_check.py \
-  /Users/ln/Developer/Personal/_wt/netsight/E/android
+python3 -I ~/Developer/Personal/vibelab-starter/tools/vibelab_check.py \
+  <E-worktree>/android
 ```
 
 结果：**PASS 18 · WARN 1 · FAIL 4**，退出码 1（仅因素材文件尚未入库）。
@@ -53,7 +53,7 @@ python3 -I /Users/ln/Developer/Personal/vibelab-starter/tools/vibelab_check.py \
 
 ```bash
 # 静态契约（无 APK 也可）
-python3 -I /Users/ln/Developer/Personal/vibelab-starter/tools/vibelab_check.py <E-worktree>/android
+python3 -I ~/Developer/Personal/vibelab-starter/tools/vibelab_check.py <E-worktree>/android
 # 带 APK 全项（先在 android/ 下跑 T11 的默认 assembleRelease）
 cd <E-worktree>/android && \
   JAVA_HOME=$HOME/.local/share/mise/installs/java/temurin-21 \

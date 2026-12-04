@@ -61,7 +61,7 @@ CJK_FONT_CANDIDATES = [
     "/System/Library/Fonts/Hiragino Sans GB.ttc",
     "/System/Library/Fonts/STHeiti Medium.ttc",
     "/System/Library/Fonts/STHeiti Light.ttc",
-    "/Users/ln/Developer/Personal/vibelab-starter/tools/fonts/NotoSansSC-VF.ttf",
+    os.path.expanduser("~/Developer/Personal/vibelab-starter/tools/fonts/NotoSansSC-VF.ttf"),
 ]
 
 

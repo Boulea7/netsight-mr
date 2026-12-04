@@ -5,77 +5,77 @@
   "shots": [
     {
       "name": "panel-pair-zh-360",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-pair-zh-360.png",
+      "file": "docs/iterate/shots/panel-pair-zh-360.png",
       "pageerrors": 0
     },
     {
       "name": "panel-pair-zh-940",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-pair-zh-940.png",
+      "file": "docs/iterate/shots/panel-pair-zh-940.png",
       "pageerrors": 0
     },
     {
       "name": "panel-pair-en-940",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-pair-en-940.png",
+      "file": "docs/iterate/shots/panel-pair-en-940.png",
       "pageerrors": 0
     },
     {
       "name": "panel-hints-invalid-zh-320",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-hints-invalid-zh-320.png",
+      "file": "docs/iterate/shots/panel-hints-invalid-zh-320.png",
       "pageerrors": 0
     },
     {
       "name": "panel-hints-valid-zh-940",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-hints-valid-zh-940.png",
+      "file": "docs/iterate/shots/panel-hints-valid-zh-940.png",
       "pageerrors": 0
     },
     {
       "name": "panel-hints-en-360",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-hints-en-360.png",
+      "file": "docs/iterate/shots/panel-hints-en-360.png",
       "pageerrors": 0
     },
     {
       "name": "panel-help-zh-360",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-help-zh-360.png",
+      "file": "docs/iterate/shots/panel-help-zh-360.png",
       "pageerrors": 0
     },
     {
       "name": "panel-home-zh-940",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-home-zh-940.png",
+      "file": "docs/iterate/shots/panel-home-zh-940.png",
       "pageerrors": 0
     },
     {
       "name": "panel-home-zh-360",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-home-zh-360.png",
+      "file": "docs/iterate/shots/panel-home-zh-360.png",
       "pageerrors": 0
     },
     {
       "name": "panel-home-en-940",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-home-en-940.png",
+      "file": "docs/iterate/shots/panel-home-en-940.png",
       "pageerrors": 0
     },
     {
       "name": "panel-history-zh-940",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-history-zh-940.png",
+      "file": "docs/iterate/shots/panel-history-zh-940.png",
       "pageerrors": 0
     },
     {
       "name": "panel-history-zh-360",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-history-zh-360.png",
+      "file": "docs/iterate/shots/panel-history-zh-360.png",
       "pageerrors": 0
     },
     {
       "name": "panel-settings-zh-940",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-settings-zh-940.png",
+      "file": "docs/iterate/shots/panel-settings-zh-940.png",
       "pageerrors": 0
     },
     {
       "name": "panel-offline-zh-940",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-offline-zh-940.png",
+      "file": "docs/iterate/shots/panel-offline-zh-940.png",
       "pageerrors": 0
     },
     {
       "name": "panel-scope-mismatch-zh-940",
-      "file": "/Users/ln/Developer/Personal/_wt/netsight/integrate/docs/iterate/shots/panel-scope-mismatch-zh-940.png",
+      "file": "docs/iterate/shots/panel-scope-mismatch-zh-940.png",
       "pageerrors": 0
     }
   ]

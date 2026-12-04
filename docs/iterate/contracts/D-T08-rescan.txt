@@ -1,6 +1,6 @@
 # D-T08 品牌词全仓复扫证据
 # 生成时间(UTC): 2026-12-04T12:08:51Z
-# worktree: /Users/ln/Developer/Personal/_wt/netsight/D 分支 claude/ns-xr-D
+# worktree: <D-worktree> 分支 claude/ns-xr-D
 # 基线提交: adb0135；T07 提交: 4b0e883；本证据生成时 T08 改名已在工作树（LanRadarDiscovery.kt 注释、web/src/protocol/types.ts 主题 id），尚未提交
 # 扫描器: ripgrep 16.0.0
 # 命令: 看板仓 docs/IP_RENAME_MAP.md 第 7.8 节验收命令（核心词表含补收异体字 岐路司 U+5C90；排除 .git/node_modules/build/dist/.gradle/lockfile 与二进制素材）

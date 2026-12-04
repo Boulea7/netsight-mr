@@ -26,7 +26,7 @@ export TMPDIR=/tmp/nse-tmp          # 短临时目录，避免 Go 测试长路�
 | Android 干净 release | `./gradlew :app:clean :app:assembleRelease --offline --max-workers=2 --no-daemon` | BUILD SUCCESSFUL；产出 `app-release-unsigned.apk`（默认无签名，符合 T11 契约） |
 | 对齐/签名 | `zipalign -c -P 16 4`（build-tools 37.0.0）对 debug 与 unsigned release 均通过；`apksigner verify` | debug APK：v2 签名 true（Android debug 证书，可侧载）；release-unsigned：`apksigner verify` 退出 1（未签名，预期） |
 | 仓内审计 | `zero_leak_audit.py`（214 文件）、`i18n_check.py`+9 单测、`asset_audit.py`+11 单测 | 全绿 |
-| 清单检查 | `python3 -I /Users/ln/Developer/Personal/vibelab-starter/tools/vibelab_check.py android` | **PASS 20 · WARN 0 · FAIL 3**；3 FAIL 均为 T33 真机详情图缺失 |
+| 清单检查 | `python3 -I ~/Developer/Personal/vibelab-starter/tools/vibelab_check.py android` | **PASS 20 · WARN 0 · FAIL 3**；3 FAIL 均为 T33 真机详情图缺失 |
 
 已知跨分区红项（集成分支合并 A–D 后应清零，非 E 分支缺陷）：`ip_word_audit.py` 在 E 树报 121 处旧品牌词（D 的 T08 改名在 D 分支）；`entry_guard.py` 报 39 项旧栈路径（D 的 T07 删除在 D 分支）；`i18n_check.py` 映射需按 `docs/iterate/contracts/E-T31-i18n-key-table.md` 并入 B/C 新增 49 key；A 的 T18/T19 未提交。
 
@@ -98,7 +98,7 @@ gh release create v0.3.2 --repo Boulea7/netsight-mr --draft \
 make test            # Go -race 全包 + Web vitest/tsc + Android testDebugUnitTest/lint
 make build           # bridge + web + Android debug/release
 make audit           # zero_leak + ip_word + entry_guard + i18n-check + asset-audit
-python3 -I /Users/ln/Developer/Personal/vibelab-starter/tools/vibelab_check.py android
+python3 -I ~/Developer/Personal/vibelab-starter/tools/vibelab_check.py android
 ```
 
 集成树额外核对：

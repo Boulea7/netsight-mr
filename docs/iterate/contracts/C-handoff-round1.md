@@ -1,6 +1,6 @@
 # C 区第一轮交接（Web 新面板）— 2026-12-04
 
-- 工作树：`/Users/ln/Developer/Personal/_wt/netsight/C`，分支 `claude/ns-xr-C`，基线 `adb0135`。
+- 工作树：`<C-worktree>`，分支 `claude/ns-xr-C`，基线 `adb0135`。
 - 本轮 6 个提交（均只改 `web/` 下 C 区文件，无 Co-Authored-By 尾注，未推送）：
   - `7397fca` T03 Web 安全状态机（401 清除回 Pair；403 insufficient_scope 保留会话的版本/权限不匹配态；pair scopes 校验；`POST /api/v1/pair/revoke` best-effort；sessionStorage+内存态迁移校验；`web/src/bridge/__tests__/host.test.ts` 新增 17 例）。
   - `df88c7b` T04 Web Escape 逐级返回（History→Home、Settings→来源页、有会话 Pair→Settings；输入框内不拦截），5 个组件测试。
