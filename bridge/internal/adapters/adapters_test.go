@@ -373,8 +373,8 @@ func TestWebOSAndTizenAdapters(t *testing.T) {
 
 	st, _ := store.Open(t.TempDir())
 	lg := NewWebOSAdapter(st)
-	res, err := lg.Execute(context.Background(), DeviceTarget{ID: "lg-1", Name: "LG OLED", IP: h, Port: port}, "toast", map[string]any{"message": "Kiroshi Link"})
-	if err != nil || gotToast != "Kiroshi Link" || !strings.Contains(res.Output, "Kiroshi Link") {
+	res, err := lg.Execute(context.Background(), DeviceTarget{ID: "lg-1", Name: "LG OLED", IP: h, Port: port}, "toast", map[string]any{"message": "Cyber Optics Link"})
+	if err != nil || gotToast != "Cyber Optics Link" || !strings.Contains(res.Output, "Cyber Optics Link") {
 		t.Fatalf("webOS toast failed: toast=%q res=%+v err=%v", gotToast, res, err)
 	}
 

@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Deny global cleartext traffic; permit loopback cleartext only for local companion tunnel -->
+    <!--
+      Product decision for the read-only computer panel (T05/B5): global cleartext stays denied.
+      The supported first-run channel is the loopback reverse tunnel (adb reverse / ssh -R /
+      spacepro netdeck tunnel), so cleartext is permitted only for the loopback domains below.
+      Plain HTTP to a LAN host is intentionally blocked; the Pair page surfaces the three
+      copyable tunnel paths and remote addresses must use HTTPS.
+    -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />

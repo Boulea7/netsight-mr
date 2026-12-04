@@ -16,6 +16,7 @@
     <string name="panel_error_code">配对码已失效或不正确。请查看电脑上的最新配对码。</string>
     <string name="panel_error_limit">尝试次数较多，请稍后使用新的配对码重试。</string>
     <string name="panel_error_expired">配对已失效，请重新连接这台电脑。</string>
+    <string name="panel_error_scope">电脑上的伴侣与本面板的权限要求不匹配。请把电脑上的 NetSight 伴侣更新到最新版本，然后重试或重新配对。</string>
     <string name="panel_error_address">请输入完整的 HTTPS 地址。本机通道可使用 http://127.0.0.1:9477。</string>
     <string name="panel_error_data">伴侣未返回可用的电脑状态。请检查伴侣版本后重试。</string>
     <string name="panel_live">已连接</string>
@@ -27,8 +28,9 @@
     <string name="panel_gpu">图形处理器</string>
     <string name="panel_unavailable">暂无读数</string>
     <string name="panel_ram_detail">已用 %1$s GiB，共 %2$s GiB</string>
-    <string name="panel_settings">连接设置</string>
+    <string name="panel_settings">设置</string>
     <string name="panel_forget">解除配对</string>
+    <string name="panel_forgetting">正在解除配对…</string>
     <string name="panel_forget_ask">要移除这台电脑的配对吗？</string>
     <string name="panel_done">完成</string>
     <string name="panel_cancel">取消</string>
@@ -41,5 +43,32 @@
     <string name="panel_history_scope">保留本次连接最近 12 次记录，最新的在上方。</string>
     <string name="panel_back_live">返回系统状态</string>
     <string name="panel_received">读取时间</string>
+    <string name="panel_col_time">时间</string>
+    <string name="panel_col_cpu">CPU</string>
+    <string name="panel_col_ram">内存</string>
+    <string name="panel_col_gpu">GPU</string>
     <string name="panel_missed">未收到采样</string>
+    <string name="panel_channel_checking">正在检测到头显到电脑的通道…</string>
+    <string name="panel_channel_ready">已检测到电脑通道 · 可一键配对</string>
+    <string name="panel_channel_missing">未检测到头显到电脑的通道。请在电脑上启动 NetSight 伴侣，并按下方任一方式建立连接。</string>
+    <string name="panel_how_to_connect">如何连接</string>
+    <string name="panel_help_intro">在电脑上执行以下任一命令。桥默认监听 9477 端口，命令会把该端口转发到头显的环回地址。</string>
+    <string name="panel_help_tunnel_label">隧道工具（推荐）</string>
+    <string name="panel_help_tunnel_cmd">spacepro netdeck tunnel --port 9477</string>
+    <string name="panel_help_adb_label">ADB 反向</string>
+    <string name="panel_help_adb_cmd">adb reverse tcp:9477 tcp:9477</string>
+    <string name="panel_help_ssh_label">SSH 反向</string>
+    <string name="panel_help_ssh_cmd">ssh -fN -R 9477:127.0.0.1:9477 spacepro</string>
+    <string name="panel_language_short">EN/中</string>
+    <string name="panel_nav_landmark">面板操作</string>
+    <string name="panel_liquid_glass">液态玻璃</string>
+    <string name="panel_step_1">在电脑上启动 NetSight 伴侣。</string>
+    <string name="panel_step_2">通过 USB、adb 反向或 SSH 隧道建立连接通道。</string>
+    <string name="panel_step_3">点击「连接此电脑」，或在局域网使用六位配对码。</string>
+    <!-- T31：手动配对表单的内联校验提示，与 Web 面板同构。 -->
+    <string name="panel_hint_address">可填主机名或完整地址，例如 127.0.0.1:9477、pc.example:9477；远程主机默认使用 HTTPS。</string>
+    <string name="panel_hint_address_invalid">地址格式不正确：请输入主机名或完整地址（如 127.0.0.1:9477 或 https://pc.example:9477），不要带路径。</string>
+    <string name="panel_hint_code">输入电脑上 NetSight 伴侣界面显示的 6 位数字配对码。</string>
+    <string name="panel_hint_code_incomplete">配对码为 6 位数字，还需输入 %1$d 位。</string>
+    <string name="panel_hint_cta_need_fields">填写有效的伴侣地址和 6 位配对码后，即可配对。</string>
 </resources>

@@ -9,14 +9,24 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 os.chdir(ROOT)
 
-if os.path.isdir(".git"):
+# A linked `git worktree` checkout has a `.git` *file* (gitdir pointer), not a
+# directory; always ask git for the file list so .gitignore (e.g. /release/,
+# node_modules symlinks) is honored. Fall back to a tree walk only when git is
+# unavailable (plain source copy).
+files = []
+try:
     raw = subprocess.check_output(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"]
+        ["git", "-C", ROOT, "ls-files", "--cached", "--others",
+         "--exclude-standard", "-z"],
+        stderr=subprocess.DEVNULL,
     )
     files = [p.decode("utf-8", "replace") for p in raw.split(b"\0") if p]
-else:
+except (OSError, subprocess.CalledProcessError):
     files = []
-    skip_dirs = {".git", "node_modules", "dist", ".gradle", "build", ".kotlin", ".capture-out"}
+
+if not files:
+    skip_dirs = {".git", "node_modules", "dist", ".gradle", "build", ".kotlin",
+                 ".capture-out", "release", ".venv", "venv"}
     for root, dirs, names in os.walk("."):
         dirs[:] = [d for d in dirs if d not in skip_dirs]
         for name in names:
@@ -41,6 +51,10 @@ PATTERNS = [
     (
         "Private or SSH key",
         re.compile(r"BEGIN (RSA |OPENSSH |EC |DSA )?PRIVATE KEY|ssh-(ed25519|rsa) AAAA"),
+    ),
+    (
+        "Absolute macOS home path",
+        re.compile(r"/Users/[A-Za-z0-9._-]+/"),
     ),
     (
         "Internal corporate URL",

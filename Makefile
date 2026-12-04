@@ -9,9 +9,11 @@ export ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 
 SPATIAL_LINT ?= $(firstword $(wildcard ../pico-space-pro-kit/tools/spatial-lint/cli.mjs))
 OUT_DIR ?= /tmp/netsight-release
-VERSION ?= v0.2.0
+# Aligned with android/app/build.gradle.kts versionName (versionCode 5) and
+# android/vibelab.yaml version.name after the 0.3.1/0.3.2 diagnostic increments.
+VERSION ?= v0.3.2
 
-.PHONY: help test test-bridge test-web test-android build build-bridge build-web build-android release-artifacts dev lint-spatial audit
+.PHONY: help test test-bridge test-web test-android build build-bridge build-web build-android release-artifacts dev lint-spatial audit audit-ip i18n-check asset-audit entry-guard
 
 help:
 	@echo "NetSight MR — Available Makefile targets:"
@@ -19,7 +21,11 @@ help:
 	@echo "  make build             Build netdeck-bridge, web dist, and Android debug/release APKs"
 	@echo "  make dev               Boot live netdeck-bridge (:9477) + WebSpatial dev UI (:5173)"
 	@echo "  make lint-spatial      Run PICO OS 6 Spatial UI linter across web/ and android/"
-	@echo "  make audit             Run zero-leak security & repo hygiene audit"
+	@echo "  make audit             Run zero-leak + IP-word + entry-guard + i18n key audits"
+	@echo "  make audit-ip          Run the third-party brand-word lexicon scan only"
+	@echo "  make i18n-check        Verify Android/Web panel copy key alignment (T31)"
+	@echo "  make asset-audit       Verify store image specs, manifest and R1001 icons (T28)"
+	@echo "  make entry-guard        Verify the packaged entry is ComputerPanel (T07 route B)"
 	@echo "  make release-artifacts Cross-compile netdeck-bridge + package APKs into $(OUT_DIR)"
 
 test: test-bridge test-web test-android
@@ -47,18 +53,22 @@ build-android:
 	@ZIPALIGN="$$(find "$(ANDROID_HOME)/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n1)"; \
 	if [ -n "$$ZIPALIGN" ]; then \
 		"$$ZIPALIGN" -c -P 16 4 android/app/build/outputs/apk/debug/app-debug.apk && \
-		"$$ZIPALIGN" -c -P 16 4 android/app/build/outputs/apk/release/app-release.apk && \
+		"$$ZIPALIGN" -c -P 16 4 android/app/build/outputs/apk/release/app-release-unsigned.apk && \
 		echo "16KB zipalign verification passed."; \
 	fi
+# Local side-load build with the Android debug certificate:
+#   cd android && ./gradlew :app:assembleRelease -Pvibelab.localDebugSigning=true
+# which produces app/build/outputs/apk/release/app-release.apk.
 
 release-artifacts: build-android
 	mkdir -p "$(OUT_DIR)"
 	cd bridge && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$(OUT_DIR)/netdeck-bridge-darwin-arm64" ./cmd/netdeck-bridge
 	cd bridge && CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$(OUT_DIR)/netdeck-bridge-linux-arm64" ./cmd/netdeck-bridge
 	cd bridge && CGO_ENABLED=0 GOOS=linux  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$(OUT_DIR)/netdeck-bridge-linux-amd64" ./cmd/netdeck-bridge
-	cd bridge && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -o "$(OUT_DIR)/netdeck-bridge-$(VERSION)-windows-amd64.exe" ./cmd/netdeck-bridge
+	cd bridge && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -buildvcs=false -o "$(OUT_DIR)/netdeck-bridge-$(VERSION)-windows-amd64.exe" ./cmd/netdeck-bridge
 	cp android/app/build/outputs/apk/debug/app-debug.apk "$(OUT_DIR)/netsight-mr-$(VERSION)-debug.apk"
-	cp android/app/build/outputs/apk/release/app-release.apk "$(OUT_DIR)/netsight-mr-$(VERSION)-release.apk"
+	# T11: default release output is unsigned (Vibe Lab cloud / maintainer keystore signing).
+	cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$(OUT_DIR)/netsight-mr-$(VERSION)-release-unsigned.apk"
 	cd "$(OUT_DIR)" && \
 		tar -czf netdeck-bridge-$(VERSION)-darwin-arm64.tar.gz netdeck-bridge-darwin-arm64 && \
 		tar -czf netdeck-bridge-$(VERSION)-linux-arm64.tar.gz netdeck-bridge-linux-arm64 && \
@@ -82,5 +92,19 @@ lint-spatial:
 	node "$(SPATIAL_LINT)" --strict web
 	node "$(SPATIAL_LINT)" --strict android
 
-audit:
+audit: audit-ip entry-guard i18n-check asset-audit
 	@python3 .github/scripts/zero_leak_audit.py
+
+audit-ip:
+	@python3 .github/scripts/ip_word_audit.py
+
+i18n-check:
+	@python3 .github/scripts/i18n_check.py
+	@python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v >/dev/null
+
+asset-audit:
+	@python3 .github/scripts/asset_audit.py
+	@python3 -m unittest discover -s .github/scripts -p 'test_asset_audit.py' -v >/dev/null
+
+entry-guard:
+	@python3 .github/scripts/entry_guard.py

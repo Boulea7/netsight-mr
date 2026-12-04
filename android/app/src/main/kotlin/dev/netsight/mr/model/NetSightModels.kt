@@ -6,13 +6,18 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * Dual aesthetic switcher:
- * - CYBER_OPTICS: Translucent obsidian Kiroshi Optics glass + amber/cyan tactical HUD.
- * - CTOS_MINIMAL: Crisp frost ctOS Cloud Crystal + high-contrast signal blue HUD.
+ * Theme identifier vocabulary for the NetSight visual language. The legacy HUD stack that
+ * consumed this switcher was removed on the iterate branch (T07 route B); the read-only
+ * ComputerPanel uses its own panel tokens in ui/PanelTokens.kt. The ids stay aligned with the
+ * Web `AestheticTheme` union in web/src/protocol/types.ts:
+ * - CYBER_OPTICS / 'cyber-optics': the original Cyber Optics (赛博光学) dark glass theme.
+ * - METRO_FROST / 'metro-frost': the original Metro Frost (都市霜白) white/cyan theme,
+ *   renamed from the former third-party-derived frost identifier under the T08 IP rename
+ *   (candidate names are pending user confirmation; see the board repo IP_RENAME_MAP.md).
  */
 enum class NetSightThemeMode {
     CYBER_OPTICS,
-    CTOS_MINIMAL,
+    METRO_FROST,
 }
 
 enum class AppLanguage {
@@ -77,7 +82,7 @@ enum class DeviceKind(
     SMART_NODE("smart_node", "Smart Home", "智能家居", "IOT"),
     CAMERA("camera", "CCTV / Camera", "监控摄像头", "CAM"),
     COMPUTE("compute", "Compute / SSH", "算力节点", "SSH"),
-    GAZEDROP_PEER("gazedrop_peer", "GazeDrop Peer", "三体投送节点", "GZD");
+    GAZEDROP_PEER("gazedrop_peer", "GazeDrop Peer", "Agent 胶囊节点", "GZD");
 
     fun displayLabel(lang: AppLanguage): String =
         if (lang == AppLanguage.ZH_CN) displayLabelZh else displayLabelEn
@@ -170,6 +175,29 @@ data class PairClaimResponse(
     @SerialName("session_id") val sessionId: String = "",
     @SerialName("auto_paired") val autoPaired: Boolean = false,
 )
+
+/**
+ * Verdict for the scopes returned by a pairing claim.
+ *
+ * - [HostRead]: the companion explicitly grants the read-only `host:read` scope the panel needs.
+ * - [LegacyWide]: the response carries no scopes (older companion); the session is accepted and
+ *   recorded as a legacy wide grant instead of being silently treated as a scoped token.
+ * - [MissingHostRead]: scopes are present but do not include `host:read`; the panel must not store
+ *   the session and must show the version/permission mismatch state.
+ */
+enum class PairScopeStatus { HostRead, LegacyWide, MissingHostRead }
+
+object PairScopePolicy {
+    const val HOST_READ_SCOPE = "host:read"
+
+    fun classify(scopes: List<String>): PairScopeStatus = when {
+        scopes.isEmpty() -> PairScopeStatus.LegacyWide
+        scopes.contains(HOST_READ_SCOPE) -> PairScopeStatus.HostRead
+        else -> PairScopeStatus.MissingHostRead
+    }
+
+    fun hasHostRead(scopes: List<String>): Boolean = scopes.contains(HOST_READ_SCOPE)
+}
 
 @Serializable
 data class RamBudget(
@@ -296,7 +324,7 @@ data class DeviceNode(
             streamUrl.isNotBlank()
 
     /**
-     * Enables seamless Kiroshi handoff from a scanned workstation/Mac/headset/GazeDrop peer
+     * Enables seamless Cyber Optics handoff from a scanned workstation/Mac/headset/GazeDrop peer
      * straight into GazeDrop XR (`gazedrop://beam?...`).
      */
     val canHandOffToGazeDrop: Boolean

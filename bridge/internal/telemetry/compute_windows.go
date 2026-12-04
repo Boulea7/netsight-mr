@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,6 +15,9 @@ var (
 )
 
 type cpuSampler struct {
+	// mu protects the cumulative interval state; the Collector also coalesces
+	// misses, but the sampler itself must be safe if called concurrently (T16).
+	mu       sync.Mutex
 	interval cpuInterval
 }
 
@@ -29,6 +33,8 @@ func (s *cpuSampler) sample() (percent, load1m float64, available bool) {
 		uintptr(unsafe.Pointer(&current.kernel)),
 		uintptr(unsafe.Pointer(&current.user)),
 	)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	percent, available = s.interval.utilization(current, ok != 0)
 	return percent, 0, available
 }

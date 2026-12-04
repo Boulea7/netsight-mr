@@ -1,0 +1,49 @@
+# D-T08 品牌词全仓复扫证据
+# 生成时间(UTC): 2026-12-04T12:08:51Z
+# worktree: <D-worktree> 分支 claude/ns-xr-D
+# 基线提交: adb0135；T07 提交: 4b0e883；本证据生成时 T08 改名已在工作树（LanRadarDiscovery.kt 注释、web/src/protocol/types.ts 主题 id），尚未提交
+# 扫描器: ripgrep 16.0.0
+# 命令: 看板仓 docs/IP_RENAME_MAP.md 第 7.8 节验收命令（核心词表含补收异体字 岐路司 U+5C90；排除 .git/node_modules/build/dist/.gradle/lockfile 与二进制素材）
+#
+# ===== 全仓扫描原始输出（rg -n -i，共 26 行）=====
+./android/app/src/main/kotlin/dev/netsight/mr/model/NetSightModels.kt:10: * - CYBER_OPTICS: Translucent obsidian Kiroshi Optics glass + amber/cyan tactical HUD.
+./android/app/src/main/kotlin/dev/netsight/mr/model/NetSightModels.kt:11: * - CTOS_MINIMAL: Crisp frost ctOS Cloud Crystal + high-contrast signal blue HUD.
+./android/app/src/main/kotlin/dev/netsight/mr/model/NetSightModels.kt:15:    CTOS_MINIMAL,
+./android/app/src/main/kotlin/dev/netsight/mr/model/NetSightModels.kt:80:    GAZEDROP_PEER("gazedrop_peer", "GazeDrop Peer", "三体投送节点", "GZD");
+./android/app/src/main/kotlin/dev/netsight/mr/model/NetSightModels.kt:299:     * Enables seamless Kiroshi handoff from a scanned workstation/Mac/headset/GazeDrop peer
+./README.md:27:**Kiroshi Optics × ctOS Mixed Reality LAN Scanner, Multi-Protocol Smart Home CyberDeck & Hardware RTSP/CCTV Floating Windows for PICO Space Pro**  
+./README.md:28:**面向 PICO Space Pro（PICO OS 6 原生 Spatial Compose 6.3.4 & WebSpatial React 2.0）的赛博 Kiroshi 光学视野 × ctOS 实景多协议设备透视中控与硬件解码悬浮监控台**
+./README.md:49:  <img src="docs/media/preview.webp" alt="NetSight MR live on PICO Space Pro — real LAN Kiroshi Tactical Grid and live CPU/GPU telemetry" width="100%" />
+./README.md:52:| Live Kiroshi Optics Tactical Grid / 实景义眼战术网格 | Stage 0 Guided Live LAN Wizard / 阶段 0 四步真实联机向导 |
+./README.md:54:| ![NetSight MR Kiroshi Tactical Grid on PICO Space Pro](docs/media/optics-hud.png) | ![NetSight MR Stage 0 Guided Onboarding Wizard on PICO Space Pro](docs/media/onboarding-stage0.png) |
+./README.md:55:| Non-overlapping 2-col Kiroshi Grid over live radar sweep with real LAN devices (`Q990H`, AirPlay, SSH) and live `CPU`/`GPU` telemetry | Zero-toy 4-stage live onboarding (`NsdManager` + 1-tap `127.0.0.1:9477` bridge auto-pair, Protocol Hubs & Pin to Reality) |
+./README.md:64:### Zero-Toy Live Reality Interface — Kiroshi Optics 2077 × Watch Dogs ctOS
+./README.md:71:- **Kiroshi Dark × ctOS Frost Spatial Optics:** Custom API 33+ AGSL `RuntimeShader` contracting 4-corner reticle, holographic scanline pulse, and glowing Bézier Cyber-Tether connecting physical targets to detached 3D windows — switchable live between **Kiroshi Dark (Amber/Cyan)** and **ctOS Frost (White/Cyan)** Cloud Crystal themes.
+./README.md:80:On December 2, 2026, Geekerwan's viral PICO Space Pro launch review ([`BV1KJkvzvEfP`](https://www.bilibili.com/video/BV1KJkvzvEfP), `07:20–07:46`) electrified developers by showing a Cyberpunk 2077 / Watch Dogs CyberDeck prototype: gazing at a real camera for 2 seconds to float a third-person live feed and tactical HUD in mixed reality.
+./README.md:93:| **Optics & Ergonomics** | Single aesthetic theme | Dual **Kiroshi Dark (Amber/Cyan)** ↔ **ctOS Frost (White/Cyan)**, API 33+ AGSL shaders, `0.42s` snappy / `2.0s` authentic dwell, zero-hover-buzz HyperSense haptics, Y/B `OnBackInvokedCallback` |
+./README.md:104:    DECK["NetSightOpticsDeck (Planar 1280x760dp)\nKiroshi AGSL HUD + 4-Stage Wizard + Action Deck"]
+./README.md:247:  1. `NetSightOpticsDeck` (`Form.Planar`, `1280×760dp`): Kiroshi Optics HUD, 4-Stage Onboarding Wizard, Signal Action Deck, contracting AGSL reticle & Bézier Cyber-Tether.
+./README.md:297:### 零玩具真实多协议 MR 视野 —— 赛博 Kiroshi 光学 HUD × 看门狗 ctOS
+./README.md:304:- **Kiroshi Dark × ctOS Frost 双视觉光学主题**：Android 16 / API 33+ 自定义 AGSL `RuntimeShader` 收缩四角虹膜准星、全息扫描线脉冲与发光贝塞尔数据牵引线（Bézier Cyber-Tether），支持 **Kiroshi 暗夜（琥珀/青）** 与 **ctOS 极简霜白（白/青）** 一键切换。
+./README.md:313:2026 年 12 月 2 日，极客湾 PICO Space Pro 首发评测（[`BV1KJkvzvEfP`](https://www.bilibili.com/video/BV1KJkvzvEfP) `07:20–07:46`）展示了令人震撼的赛博朋克 2077 / 看门狗 CyberDeck 空间视野——凝视摄像头 2 秒即可凌空拉出第三人称实时监控画面与设备 HUD。
+./README.md:326:| **视觉与人体工学** | 单主题 HUD | **Kiroshi 暗夜 ↔ ctOS 霜白**双主题、API 33+ AGSL 着色器、`0.42s` 疾速 / `2.0s` 拟真凝视预设、零悬停震动 HyperSense 触觉、Y/B 返回键拦截 |
+./docs/CONTEST_SUBMISSION_KIT.md:27:| **Cloud Crystal Visuals & Ergonomics** | Dual **Kiroshi 2077 (Amber/Cyan)** & **ctOS Minimal (White/Cyan)** Cloud Crystal themes, AGSL optical reticle with `2.0s` gaze-dwell expansion ring, `>=60dp` hit targets, `1.5s` Tier-3 Hold-to-Breach confirmation ring, zero hover audio/haptic spam. |
+./docs/CONTEST_SUBMISSION_KIT.md:39:| **`0:40 – 1:40`** | **Multi-Window & Protocol Control Loop** | Toggle **Kiroshi 2077 ↔ ctOS** theme -> open Protocol Hub -> trigger safe read telemetry & real device action -> demonstrate Tier-3 `1.5s` Hold-to-Breach safety ring with release-cancel recovery -> pop out a second live desktop/camera window side-by-side. |
+./docs/iterate/contracts/D-T07.md:15:- Web 入口链：`web/index.html` → `/src/main.tsx` → `<SpatialBoot><ComputerPanel/></SpatialBoot>` + `styles/computer.css`。`npx vite build` 产物（`dist/assets/index-*.js`）grep 不到 `NetdeckBridgeClient`/`buildAuthedMediaUrl`/`Kiroshi`/`ctos` 字符串：旧 client 大类已被 tree-shake，生产 bundle 只含面板与其 storage 辅助。
+./bridge/internal/adapters/adapters_test.go:376:	res, err := lg.Execute(context.Background(), DeviceTarget{ID: "lg-1", Name: "LG OLED", IP: h, Port: port}, "toast", map[string]any{"message": "Kiroshi Link"})
+./bridge/internal/adapters/adapters_test.go:377:	if err != nil || gotToast != "Kiroshi Link" || !strings.Contains(res.Output, "Kiroshi Link") {
+
+# ===== D 区存活文件定向扫描 =====
+# 对第三节 D 区范围内 T07 后仍存活的全部 20 个文件（含 NetSightApp/platform/ToolbarSurface/
+# NetDeckBridgeClient/LanRadarDiscovery/MjpegFrameDecoder/NetDeckProtocolParser/旧 strings/styles/
+# LegacySharedContractTest/NetDeckProtocolAndMjpegTest/web main.tsx/bridge client+test/engine ram+test/
+# protocol/types/test setup）执行同一词表：rg 退出码 1（0 命中）。
+#
+# ===== 结论 =====
+# D 区产品代码/i18n/测试/脚本品牌词 0 命中（T07 已删除全部旧 HUD/Web 壳命中文件，T08 修复剩余 2 处）。
+# 剩余 25 行命中全部位于他区文件，按 D-T08.md 契约由 B/A/E 属主分区执行：
+#   B: android/app/src/main/kotlin/dev/netsight/mr/model/NetSightModels.kt (5 行)
+#   A: bridge/internal/adapters/adapters_test.go (2 行)
+#   E: README.md (16 行)、docs/CONTEST_SUBMISSION_KIT.md (2 行)
+# 另有 1 行命中为本目录 D-T07.md 中引用扫描结论的元描述（交接文档，非产品代码）；
+# 本证据文件自身含扫描出的旧词串，属合规扫描证据，与 IP_RENAME_MAP 同属 D 类分析记录。

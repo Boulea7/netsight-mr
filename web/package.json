@@ -1,7 +1,7 @@
 {
   "name": "netsight-mr-web",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.2",
   "type": "module",
   "description": "A shared-space status panel for your paired computer",
   "scripts": {
@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "capture:demo": "node scripts/capture-demo.mjs"
+    "shots:fixtures": "node ../scripts/iterate_panel_shots.mjs"
   },
   "dependencies": {
     "@webspatial/core-sdk": "^2.0.0",

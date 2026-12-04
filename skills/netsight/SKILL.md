@@ -1,6 +1,6 @@
 ---
 name: netsight
-description: Install, launch, pair, and deploy NetSight MR v0.2.0 (netdeck-bridge live LAN discovery, Home Assistant / Matter / Mi Home miIO / ONVIF RTSP / Smart TV / SSH-ADB-WOL protocol hubs, WebSpatial React 2.0 HUD, and PICO Space Pro Spatial Compose APK) in one command. Use when the user asks to set up NetSight MR, scan their LAN in mixed reality, pair smart home hubs or IP cameras, stream live RTSP/Mac displays into Space Pro, or deploy dev.netsight.mr.
+description: Install, launch, pair, and deploy NetSight MR (v0.3: the PICO Space Pro ComputerPanel paired with the netdeck-bridge companion — host:read sessions, POST /api/v1/pair/revoke, one-time media tickets, loopback-secure defaults — plus live LAN discovery and Home Assistant / Matter / Mi Home miIO / ONVIF RTSP / Smart TV / SSH-ADB-WOL protocol hubs, an optional Web client, and the Spatial Compose APK) in one command. Use when the user asks to set up NetSight MR, pair the headset panel with their computer bridge, scan their LAN in mixed reality, pair smart home hubs or IP cameras, stream live RTSP/Mac displays into Space Pro, or deploy dev.netsight.mr.
 ---
 
 # NetSight MR — AI Agent Turnkey Operations Skill
@@ -13,7 +13,7 @@ Use this skill to take a user from a fresh checkout of `netsight-mr` to a **live
 
 1. **Zero Secret Leaks:** Never print, log, echo, or commit bearer tokens, Home Assistant LLATs, 32-hex Mi Home `miIO` tokens, ONVIF camera passwords, TV client keys, or personal LAN IPs into chat output, repo files, or screenshots. Pass secrets via environment variables; `netdeck-bridge` persists them in `~/.config/netsight-bridge/credentials.json` (`chmod 0600`) and redacts them from `GET /api/v1/hubs`.
 2. **Explicit Confirmation for Tier-3 & Device Writes:** Always ask the user for explicit approval before executing Tier-3 System/Destructive actions (`lock-screen`, door locks, TV power off, ADB reboot, or custom SSH commands) or modifying physical smart-home state.
-3. **Zero Toy Fallbacks:** NetSight MR v0.2.0 is 100% live-only. Never invoke legacy mock flags or synthetic grid modes (none exist). If a device has no real video feed or requires credentials, report its truthful `onboarding_status` (`LIVE_READY`, `PAIRING_REQUIRED`, or `CONFIGURED`).
+3. **Zero Toy Fallbacks:** NetSight MR v0.3.2 is 100% live-only. Never invoke legacy mock flags or synthetic grid modes (none exist). If a device has no real video feed or requires credentials, report its truthful `onboarding_status` (`LIVE_READY`, `PAIRING_REQUIRED`, or `CONFIGURED`).
 4. **Preserve Wireless Space Pro Tunnels:** When running `adb`, check `adb devices -l` first and pass `-s <serial>` if multiple transports are active. Prefer `spacepro netdeck tunnel` / `ssh -R` or wireless TCP ADB over overwriting active wireless reverse ports. Never run `rm -rf`.
 
 ---
@@ -45,12 +45,16 @@ set -euo pipefail
 # 1) Build Go live multi-protocol bridge
 (cd bridge && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/netdeck-bridge ./cmd/netdeck-bridge)
 
-# 2) Start netdeck-bridge (:9477) if not already healthy
+# 2) Start netdeck-bridge (:9477) if not already healthy.
+#    v0.3 defaults to loopback 127.0.0.1:9477, which is exactly what the
+#    adb reverse / ssh -R tunnel below reaches. Add "-listen :9477" only for
+#    direct LAN pairing (the startup log prints a non-loopback warning).
+#    Add "-discovery=false -mdns=false" for a host-metrics-only bridge.
 if ! curl -fsS http://127.0.0.1:9477/api/v1/health >/dev/null 2>&1; then
   if command -v spacepro >/dev/null 2>&1; then
     spacepro netdeck run --daemon-bin "$PWD/bridge/bin/netdeck-bridge" --detach
   else
-    nohup "$PWD/bridge/bin/netdeck-bridge" --listen :9477 >/tmp/netdeck-bridge.log 2>&1 &
+    nohup "$PWD/bridge/bin/netdeck-bridge" >/tmp/netdeck-bridge.log 2>&1 &
     for _ in $(seq 1 20); do
       curl -fsS http://127.0.0.1:9477/api/v1/health >/dev/null 2>&1 && break
       sleep 0.25
@@ -58,20 +62,30 @@ if ! curl -fsS http://127.0.0.1:9477/api/v1/health >/dev/null 2>&1; then
   fi
 fi
 
-# 3) Forward :9477 into PICO Space Pro loopback (enables 1-tap POST /api/v1/pair/auto)
+# 3) Forward :9477 into PICO Space Pro loopback (enables 1-tap POST /api/v1/pair/auto;
+#    v0.3 auto-pair defaults to the narrow host:read scope)
 if command -v spacepro >/dev/null 2>&1; then
   spacepro netdeck tunnel --port 9477
 elif command -v adb >/dev/null 2>&1; then
   adb reverse tcp:9477 tcp:9477
 fi
 
-# 4) Build Release APK (arm64-v8a, 16KB ELF) + install + launch on Space Pro
-(cd android && ./gradlew :app:assembleRelease --no-daemon)
+# 4) Build an installable Release APK (arm64-v8a, 16KB ELF) + install + launch.
+#    Plain `assembleRelease` now emits app-release-unsigned.apk for Vibe Lab cloud
+#    signing; the local side-load switch signs with the Android debug keystore and
+#    produces app-release.apk. Real-device install is a user-authorized step.
+(cd android && ./gradlew :app:assembleRelease -Pvibelab.localDebugSigning=true --no-daemon)
 if command -v adb >/dev/null 2>&1 && adb get-state >/dev/null 2>&1; then
   adb install -r android/app/build/outputs/apk/release/app-release.apk
   adb shell am start -n dev.netsight.mr/.platform.LaunchActivity
 fi
 ```
+
+> **Unpair / revoke:** the panel calls `POST /api/v1/pair/revoke` with its Bearer token before clearing local credentials. From a shell, revoke the session you hold (the endpoint revokes only the presented token):
+> ```bash
+> curl -fsS -X POST http://127.0.0.1:9477/api/v1/pair/revoke -H "Authorization: Bearer ${NETSIGHT_TOKEN}"
+> ```
+> Media/WS URLs that cannot send headers use a one-time ticket (`POST /api/v1/pair/ticket`) instead of the legacy long-lived `?token=` query.
 
 > **Note for Wireless SSH Reverse Tunnel (`spacepro-sshd`):** If forwarding over SSH instead of ADB, run `ssh -fN -R 9477:127.0.0.1:9477 spacepro` (or `spacepro netdeck tunnel --mode ssh --port 9477`). On the headset, NetSight MR automatically probes `http://127.0.0.1:9477/api/v1/health` and offers **1-Tap Auto-Pair**.
 
@@ -87,11 +101,13 @@ set -euo pipefail
 # Verify bridge health (must report mode:"live" and auto_pair_available:true on loopback)
 curl -fsS http://127.0.0.1:9477/api/v1/health | python3 -m json.tool
 
-# Loopback 1-tap auto-pair (strictly rejected with 403 from non-loopback LAN hosts)
+# Loopback 1-tap auto-pair (strictly rejected with 403 from non-loopback LAN hosts).
+# The agent workflow needs LAN discovery, so explicitly opt into the broad scope set;
+# the headset ComputerPanel omits host_only and gets the fail-closed host:read session.
 NETSIGHT_TOKEN="$(
   curl -fsS -X POST http://127.0.0.1:9477/api/v1/pair/auto \
     -H 'Content-Type: application/json' \
-    -d '{"client_name":"ai-agent","platform":"cli"}' \
+    -d '{"client_name":"ai-agent","platform":"cli","host_only":false}' \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'
 )"
 
@@ -274,9 +290,12 @@ To bind an OBS HTTP-FLV feed or standalone RTSP feed directly via bridge CLI fla
 
 | Symptom | Root Cause & Fix |
 | :--- | :--- |
-| `403 loopback_required` on `/api/v1/pair/auto` | Client connected over LAN IP instead of loopback. Either set up `:9477` reverse tunnel (`spacepro netdeck tunnel --port 9477` / `adb reverse tcp:9477 tcp:9477`) OR pair using the 6-digit code printed in `/tmp/netdeck-bridge.log` via `POST /api/v1/pair/claim`. |
+| `403 loopback_required` on `/api/v1/pair/auto` | Client connected over LAN IP instead of loopback. Either set up `:9477` reverse tunnel (`spacepro netdeck tunnel --port 9477` / `adb reverse tcp:9477 tcp:9477`) OR pair using the 6-digit code printed (masked) in the bridge startup log via `POST /api/v1/pair/claim`. |
+| `403 insufficient_scope` (`required_scope` in body) | The token is valid but too narrow — v0.3 panel sessions default to `host:read`. The panel must keep the session and show the version/permission-mismatch state (do not clear pairing); for an agent/CLI discovery workflow, re-run loopback auto-pair with `"host_only": false`, or have the user update the companion/panel. A `401 unauthorized` is the only case that means the session is dead and must be re-paired. |
+| `POST /api/v1/pair/revoke` or unpair leaves the token working | Revoke is self-service and must be called with the same Bearer token being discarded; it deletes the persisted session. Calling it without auth or with another session's token cannot revoke anything. |
+| Release build has no `app-release.apk` | Plain `./gradlew :app:assembleRelease` now emits `app-release-unsigned.apk` (Vibe Lab cloud signs). For local `adb install`, add `-Pvibelab.localDebugSigning=true` to produce the debug-signed `app-release.apk`. |
 | `503 video_source_unavailable` on `local-host` | macOS **Screen Recording** permission is not granted to Terminal / `netdeck-bridge`, or `ffmpeg` is missing. Grant Screen Recording in System Settings → Privacy & Security and restart the bridge. |
 | `404 no_video_source` on a device | Expected truthful response when `has_video: false`. Pair an ONVIF/RTSP camera or Home Assistant camera entity to enable real video. |
 | ONVIF camera auth fails with `401` | Verify camera username/password and ensure ONVIF service is enabled in the camera's web UI (`netdeck-bridge` already auto-adjusts for camera clock skew via `GetSystemDateAndTime`). |
 | `ddc-brightness` reports unsupported | Install `m1ddc` (`brew install m1ddc` on Apple Silicon) or `ddcutil` on Linux; built-in laptop panels do not use external DDC/CI. |
-| Android Gradle build fails with Java error | Set `JAVA_HOME` to **JDK 21** (Temurin 21) and `ANDROID_HOME` to your Android SDK path, then run `cd android && ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --no-daemon`. |
+| Android Gradle build fails with Java error | Set `JAVA_HOME` to **JDK 21** (Temurin 21) and `ANDROID_HOME` to your Android SDK path, then run `cd android && ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --no-daemon` (add `--offline --max-workers=2` when dependencies are cached). For an installable release APK add `-Pvibelab.localDebugSigning=true`. |
