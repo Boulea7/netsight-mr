@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ComputerPanel, strings } from '../../ComputerPanel'
 import panelCss from '../../styles/computer.css?raw'
@@ -157,18 +157,42 @@ describe('paired computer', () => {
       .toEqual(['/api/v1/devices', '/api/v1/host', '/api/v1/devices', '/api/v1/host'])
   })
 
-  it('allows an unpaired user to reduce transparency and keeps the preference after reopening', async () => {
+  it('treats the Liquid glass switch as checked when glass is on and persists the solid choice', async () => {
     const initial = render(<ComputerPanel />)
     fireEvent.click(screen.getByRole('button', { name: '设置' }))
-    const toggle = screen.getByRole('switch', { name: '减少透明度' })
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    const toggle = screen.getByRole('switch', { name: '液态玻璃' })
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('main')).toHaveAttribute('data-surface', 'glass')
     fireEvent.click(toggle)
-    fireEvent.click(screen.getByRole('button', { name: '完成' }))
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByRole('main')).toHaveAttribute('data-surface', 'solid')
+    fireEvent.click(screen.getByRole('button', { name: '完成' }))
     expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
     initial.unmount()
     render(<ComputerPanel />)
     expect(screen.getByRole('main')).toHaveAttribute('data-surface', 'solid')
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    expect(screen.getByRole('switch', { name: '液态玻璃' })).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('forces the glass switch off and disables it when the system requests solid surfaces', () => {
+    const originalMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => ({
+        matches: true, media: '(prefers-reduced-transparency: reduce)',
+        addEventListener: vi.fn(), removeEventListener: vi.fn(),
+        addListener: vi.fn(), removeListener: vi.fn(),
+      })),
+    })
+    render(<ComputerPanel />)
+    fireEvent.click(screen.getByRole('button', { name: '设置' }))
+    const toggle = screen.getByRole('switch', { name: /液态玻璃/ })
+    expect(toggle).toBeDisabled()
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByText('已跟随设备设置')).toBeVisible()
+    Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: originalMatchMedia })
   })
 
   it('rejects ambiguous addresses and incomplete storage, and distinguishes zero from unsupported sensors', () => {
@@ -353,11 +377,11 @@ describe('paired computer', () => {
       expect(screen.getAllByRole('row')).toHaveLength(2)
     })
 
-    it('labels the transparency switch with aria-labelledby rather than an overriding aria-label', () => {
+    it('labels the glass switch with aria-labelledby rather than an overriding aria-label', () => {
       vi.stubGlobal('fetch', vi.fn())
       render(<ComputerPanel />)
       fireEvent.click(screen.getByRole('button', { name: '设置' }))
-      const toggle = screen.getByRole('switch', { name: '减少透明度' })
+      const toggle = screen.getByRole('switch', { name: /液态玻璃/ })
       expect(toggle).toHaveAttribute('aria-labelledby', 'panel-solid-label')
       expect(toggle).not.toHaveAttribute('aria-label')
     })
@@ -400,6 +424,69 @@ describe('paired computer', () => {
       expect(css).toMatch(/header\s*\{[^}]*top:\s*0/)
       // The segmented mask on home gauges is gone; both gauges share the continuous track.
       expect(css).not.toContain('repeating-linear-gradient')
+    })
+  })
+
+  describe('connection/settings IA and alert card (T24)', () => {
+    it('renders the disconnect alert card with a concrete next step and the retry inside the card', async () => {
+      saveStoredBridgeSession(origin, session.token)
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
+      render(<ComputerPanel />)
+      const card = await screen.findByRole('alert')
+      expect(card).toHaveTextContent('连接中断')
+      expect(card).toHaveTextContent('请在电脑上打开 NetSight 伴侣，并检查头显到电脑的通道')
+      expect(within(card).getByRole('button', { name: '重试' })).toBeInTheDocument()
+      expect(card.querySelector('.alert-icon')).not.toBeNull()
+    })
+
+    it('masks the remote companion address in Settings while preserving the port', async () => {
+      const portSession = { baseUrl: 'https://pc.example:9477', token: 'port-fixture' }
+      saveStoredBridgeSession(portSession.baseUrl, portSession.token)
+      vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+      render(<ComputerPanel />)
+      await screen.findByRole('heading', { name: 'Fixture computer' })
+      fireEvent.click(screen.getByRole('button', { name: '设置' }))
+      const masked = screen.getByText('p•••.example:9477')
+      expect(masked).toHaveClass('address-masked')
+      expect(screen.queryByText('pc.example:9477')).toBeNull()
+    })
+
+    it('shows a Globe icon with a short EN label and toggles the whole panel to English', () => {
+      vi.stubGlobal('fetch', vi.fn())
+      render(<ComputerPanel />)
+      const languageButton = screen.getByRole('button', { name: 'English' })
+      expect(languageButton.querySelector('.panel-icon')).not.toBeNull()
+      expect(languageButton).toHaveTextContent('EN')
+      fireEvent.click(languageButton)
+      expect(screen.getByRole('heading', { name: 'Connect a computer' })).toBeVisible()
+      expect(screen.getByRole('button', { name: '简体中文' })).toHaveTextContent('中')
+      expect(screen.getByRole('navigation', { name: 'Panel actions' })).toBeInTheDocument()
+    })
+
+    it('gives the pairing-code secondary a chevron', () => {
+      vi.stubGlobal('fetch', vi.fn())
+      render(<ComputerPanel />)
+      const codeButton = screen.getByRole('button', { name: '使用配对码' })
+      expect(codeButton.querySelector('.chevron-icon')).not.toBeNull()
+      expect(codeButton).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(codeButton)
+      expect(codeButton).toHaveAttribute('aria-expanded', 'true')
+    })
+
+    it('groups unpair in a downgraded danger zone separate from Done/Change', async () => {
+      saveStoredBridgeSession(origin, session.token)
+      vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+      render(<ComputerPanel />)
+      await screen.findByRole('heading', { name: 'Fixture computer' })
+      fireEvent.click(screen.getByRole('button', { name: '设置' }))
+      const unpair = screen.getByRole('button', { name: '解除配对' })
+      expect(unpair).toHaveClass('danger')
+      expect(unpair.closest('.danger-zone')).not.toBeNull()
+      expect(screen.getByRole('button', { name: '完成' }).closest('.danger-zone')).toBeNull()
+      fireEvent.click(unpair)
+      const confirmUnpair = screen.getByRole('button', { name: '解除配对' })
+      expect(confirmUnpair.closest('.confirm-actions')).not.toBeNull()
+      expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
     })
   })
 })

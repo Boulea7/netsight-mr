@@ -122,6 +122,30 @@ nav button { padding-inline: 12px; }
 .transparency-preference[aria-checked="true"] i::after { margin-left: 23px; }
 .transparency-preference small { display: block; font-size: 14px; font-weight: 500; }
 .transparency-preference:disabled { color: inherit; background: transparent; }
+/* T24 header language button with Globe mark and short EN/中 label. */
+.language-button {
+  display: inline-flex; align-items: center; gap: 7px; padding-inline: 14px;
+  color: var(--panel-green); font-weight: 650;
+}
+.language-button .panel-icon { opacity: .85; }
+/* T24 chevron secondary for the pairing-code entry. */
+.chevron-button { display: inline-flex; align-items: center; gap: 6px; }
+.chevron-icon { transition: transform .18s ease; }
+.chevron-icon.is-up { transform: rotate(180deg); }
+/* T24 settings grouping and destructive gap/visual downgrade. */
+.settings-groups { display: grid; gap: 0; }
+.address-masked { font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+.confirm-text { margin: 14px 0 4px; font-weight: 600; color: var(--panel-ink); }
+.danger-zone {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 16px;
+  margin-top: 28px; padding-top: 20px; border-top: 1px solid #e4e8e4;
+}
+.confirm-actions { margin-top: 18px; }
+button.danger {
+  color: var(--panel-danger); border-color: #d9b8ac; background: #fbf3f0; font-weight: 600;
+}
+button.danger:hover { background: #f6e4dd; border-color: #c99a8a; }
+button.danger:active { background: #efd6cc; }
 h1, h2, p, dl, dd { margin: 0; }
 h1 {
   font-size: var(--panel-title-size); letter-spacing: -.045em; line-height: 1.18; font-weight: 650;
@@ -139,7 +163,18 @@ input {
   background: #f3f5f3;
 }
 input:focus { border-color: #587b68; }
-.error, .notice p { color: #843c25; margin: 12px 0; }
+.error { color: var(--panel-danger); margin: 12px 0; }
+/* T24 disconnect alert card: icon + light warning surface, retry inside the card. */
+.alert-card {
+  display: flex; align-items: flex-start; gap: 12px; margin: 16px 0; padding: 16px 18px;
+  border: 1px solid #e3c3b4; border-radius: 18px; background: #fbf1ec; color: #6e3a28;
+}
+.alert-card .alert-icon { flex: none; margin-top: 2px; color: #a8543a; }
+.alert-card-body { min-width: 0; display: grid; gap: 6px; }
+.alert-card-title { font-weight: 650; color: #7c3a24; font-size: 16px; }
+.alert-card-text { color: #7a4a38; font-size: 15px; line-height: 1.6; }
+.alert-card-actions { margin-top: 4px; }
+.alert-card-actions button { min-block-size: 52px; padding-inline: 22px; }
 .scope-card {
   margin: 16px 0; padding: 16px 18px; border: 1px solid #d9c3a8; border-radius: 18px;
   background: #fbf4e8; color: #5c4a2f;
@@ -256,5 +291,6 @@ input:focus { border-color: #587b68; }
   .transparency-preference i::after { forced-color-adjust: none; background: ButtonText; }
   .panel-progress { outline: 1px solid CanvasText; }
   .panel-progress::-webkit-progress-value, .panel-progress::-moz-progress-bar { background: CanvasText; }
-  .command-row, .connection-help, .channel-card, .scope-card { border-color: CanvasText; }
+  .command-row, .connection-help, .channel-card, .scope-card, .alert-card { border-color: CanvasText; }
+  button.danger { color: ButtonText; border-color: ButtonText; background: Canvas; }
 }

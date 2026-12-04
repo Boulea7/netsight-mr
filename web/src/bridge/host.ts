@@ -101,6 +101,30 @@ export function computerOrigin(input: string): string | null {
   } catch { return null }
 }
 
+/**
+ * Masks a companion address for the Settings screen (DoD14): loopback origins
+ * are shown verbatim (they identify no machine), while remote host labels are
+ * masked but the TLD and explicit port are kept so multiple computers stay
+ * distinguishable.
+ */
+export function maskHostAddress(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl)
+    const bareHost = url.hostname.replace(/^\[|\]$/g, '')
+    if (isLoopbackHostname(bareHost)) return url.host
+    const maskedLabels = url.hostname.split('.').map((label, index, labels) => {
+      // Keep the TLD visible so hosts remain distinguishable; mask every other
+      // label by its first character plus bullets.
+      if (index === labels.length - 1 && labels.length > 1) return label
+      return label[0] + '•••'
+    })
+    const host = maskedLabels.join('.')
+    return url.port ? `${host}:${url.port}` : host
+  } catch {
+    return '•••'
+  }
+}
+
 const hostSessionKey = 'netsight_host_session_v2'
 const legacyHostSessionKey = 'netsight_host_session_v1'
 // Memory fallback for environments where sessionStorage is blocked (private mode, some WebViews).

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   classifyScopes, computerOrigin, forgetHostSession, HostHttpError, HostScopeMismatchError,
-  pairComputer, probeCompanion, readComputer, rememberHostSession, restoreHostSession,
-  revokeHostSession, sessionScopeVerdict,
+  maskHostAddress, pairComputer, probeCompanion, readComputer, rememberHostSession,
+  restoreHostSession, revokeHostSession, sessionScopeVerdict,
 } from '../host'
 import { saveStoredBridgeSession, STORAGE_BRIDGE_TOKEN_KEY } from '../client'
 
@@ -155,5 +155,23 @@ describe('revoke and health probe (T03/T05 seams)', () => {
     expect(computerOrigin(origin + '/other')).toBeNull()
     expect(computerOrigin(origin + '?token=x')).toBeNull()
     expect(computerOrigin('https://user@my-computer.example')).toBeNull()
+  })
+})
+
+describe('settings address masking (T24 / DoD14)', () => {
+  it('shows loopback addresses verbatim including the port', () => {
+    expect(maskHostAddress('http://127.0.0.1:9477')).toBe('127.0.0.1:9477')
+    expect(maskHostAddress('http://localhost:9477')).toBe('localhost:9477')
+    expect(maskHostAddress('http://[::1]:9477')).toBe('[::1]:9477')
+  })
+
+  it('masks remote host labels but keeps the TLD and explicit port', () => {
+    expect(maskHostAddress('https://my-computer.example')).toBe('m•••.example')
+    expect(maskHostAddress('https://pc.example:9477')).toBe('p•••.example:9477')
+    expect(maskHostAddress('https://companion-lan.local')).toBe('c•••.local')
+  })
+
+  it('returns a neutral mask for unparseable values', () => {
+    expect(maskHostAddress('not a url')).toBe('•••')
   })
 })

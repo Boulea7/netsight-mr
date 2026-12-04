@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import {
   computerOrigin, DEFAULT_BRIDGE_URL, forgetHostSession, HostHttpError, HostScopeMismatchError,
-  makeHostSample, pairComputer, probeCompanion, readComputer, rememberHostSession, restoreHostSession,
-  revokeHostSession, withHostSample, type HostSample, type HostSession,
+  makeHostSample, maskHostAddress, pairComputer, probeCompanion, readComputer, rememberHostSession,
+  restoreHostSession, revokeHostSession, withHostSample, type HostSample, type HostSession,
 } from './bridge/host'
 
 export const strings = {
@@ -187,6 +187,32 @@ function ConnectionHelp({ language }: { language: Language }) {
   </div>
 }
 
+// Panel-specific inline icons (C zone); the shared legacy Icons.tsx is D zone.
+function GlobeIcon() {
+  return <svg className="panel-icon" width="18" height="18" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18" />
+    <path d="M12 3c2.6 2.6 3.9 5.7 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.7-3.9-9S9.4 5.6 12 3z" />
+  </svg>
+}
+
+function ChevronIcon({ up = false }: { up?: boolean }) {
+  return <svg className={'chevron-icon' + (up ? ' is-up' : '')} width="16" height="16" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M6 9l6 6 6-6" />
+  </svg>
+}
+
+function AlertIcon() {
+  return <svg className="alert-icon" width="22" height="22" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 3.5 22 20H2L12 3.5z" />
+    <path d="M12 10v4.5" />
+    <circle cx="12" cy="17.2" r="1.15" fill="currentColor" stroke="none" />
+  </svg>
+}
+
 export function ComputerPanel() {
   const [language, setLanguage] = useState<Language>(savedLanguage)
   const t = strings[language]
@@ -195,6 +221,9 @@ export function ComputerPanel() {
   })
   const systemSolid = useSyncExternalStore(subscribeDisplayPreference, systemNeedsSolid, () => true)
   const solid = reduceTransparency || systemSolid
+  // T24: the switch is labelled Liquid glass and checked means glass is on;
+  // the user's solid preference or a system forced-solid mode turns it off.
+  const glassChecked = !systemSolid && !reduceTransparency
   const [session, setSession] = useState<HostSession | null>(restoreHostSession)
   const [page, setPage] = useState<Page>('home')
   const canUseLocal = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
@@ -373,15 +402,18 @@ export function ComputerPanel() {
     <main className="computer-window" data-surface={solid ? 'solid' : 'glass'}>
       <header enable-xr={!solid}>
         <span className="mark"><img src="/icons/app-192.png" width="33" height="33" alt="" /><span>NetSight</span></span>
-        <nav aria-label={t.options}>
+        <nav aria-label={t.navLabel}>
           {visible !== 'settings' && <button type="button" className="settings-button" disabled={busy} onClick={() => {
             setCode('')
             setSettingsReturn(visible === 'history' ? 'history' : visible === 'pair' ? 'pair' : 'home')
             setPage('settings')
           }}>
-            <img src="/lucide/settings-2.svg" alt="" width="18" height="18" />{t.settings}
+            <img src="/lucide/settings-2.svg" alt="" width="18" height="18" /><span className="nav-label">{t.settings}</span>
           </button>}
-          {button(language === 'zh' ? 'English' : '简体中文', () => setLanguage(language === 'zh' ? 'en' : 'zh'))}
+          <button type="button" className="language-button" onClick={() => setLanguage(language === 'zh' ? 'en' : 'zh')}
+            aria-label={t.languageSwitch}>
+            <GlobeIcon /><span className="nav-label">{language === 'zh' ? 'EN' : '中'}</span>
+          </button>
         </nav>
       </header>
       <div className="panel-content">
@@ -400,7 +432,10 @@ export function ComputerPanel() {
                 <button className="primary" disabled={busy || (manual && (!address.trim() || code.length !== 6))}>
                   {busy ? t.waiting : manual ? t.pair : t.local}
                 </button>
-                {canUseLocal && <button type="button" onClick={changeMode} disabled={busy}>{manual ? t.useLocal : t.codeMode}</button>}
+                {canUseLocal && <button type="button" className="chevron-button" onClick={changeMode} disabled={busy}
+                  aria-expanded={manual}>
+                  <ChevronIcon up={manual} />{manual ? t.useLocal : t.codeMode}
+                </button>}
               </div>
               {session && <button type="button" onClick={() => { setCode(''); setPage('settings') }} disabled={busy}>{t.cancel}</button>}
             </form>
@@ -426,9 +461,13 @@ export function ComputerPanel() {
               <span role="status"><i className={sample && !offline ? 'online' : ''} /><span className="status-text">{offline ? t.offline : sample ? t.live : t.reading}</span></span>
               {sample && <time dateTime={sample.time.toISOString()}>{t.updated} {sample.time.toLocaleTimeString(language)}</time>}
             </div>
-            {offline && <div className="notice">
-              <p role="alert">{t.network} {sample && t.stale}</p>
-              {button(t.retry, () => setRefresh(x => x + 1), true)}
+            {offline && <div className="alert-card" role="alert">
+              <AlertIcon />
+              <div className="alert-card-body">
+                <p className="alert-card-title">{t.offline}</p>
+                <p className="alert-card-text">{t.network} {sample && t.stale} {t.offlineNext}</p>
+                <div className="alert-card-actions">{button(t.retry, () => setRefresh(x => x + 1), true)}</div>
+              </div>
             </div>}
             {scopeMismatch && session && <div className="scope-card" role="alert">
               <div className="scope-card-body">
@@ -462,28 +501,32 @@ export function ComputerPanel() {
         {visible === 'history' && <SampleHistory history={history} language={language} onBack={() => setPage('home')} />}
         {visible === 'settings' && <section>
           <h1>{t.settings}</h1>
-          {session && <p className="intro">{new URL(session.baseUrl).host}</p>}
-          <button type="button" className="transparency-preference" role="switch" aria-checked={solid}
+          {session && <p className="intro address-masked" title={t.addressMasked}>{maskHostAddress(session.baseUrl)}</p>}
+          <button type="button" className="transparency-preference" role="switch" aria-checked={glassChecked}
             disabled={systemSolid} aria-labelledby="panel-solid-label" onClick={() => {
               const next = !reduceTransparency
               setReduceTransparency(next)
               try { localStorage.setItem('netsight_solid_controls', next ? '1' : '0') } catch { /* optional */ }
             }}>
-            <span id="panel-solid-label">{t.reduced}{systemSolid && <small>{t.follows}</small>}</span><i aria-hidden="true" />
+            <span id="panel-solid-label">{t.glass}{systemSolid && <small>{t.follows}</small>}</span><i aria-hidden="true" />
           </button>
           {confirm && session ? <>
-            <p>{t.confirm}</p>
-            <div className="actions">
-              {button(t.forget, forgetCurrentPairing, true)}
+            <p className="confirm-text">{t.confirm}</p>
+            <div className="danger-zone confirm-actions">
+              <button type="button" className="danger" onClick={forgetCurrentPairing}>{t.forget}</button>
               {button(t.cancel, () => setConfirm(false))}
             </div>
-          </> : <div className="actions">
-            {button(t.done, () => setPage(settingsReturn), true)}
-            {session && button(t.change, () => {
-              setAddress(session.baseUrl); setCode(''); setManual(true); setFormError(null)
-              setPairReturn('settings'); setPage('pair')
-            })}
-            {session && button(t.forget, () => setConfirm(true))}
+          </> : <div className="settings-groups">
+            <div className="actions">
+              {button(t.done, () => setPage(settingsReturn), true)}
+              {session && button(t.change, () => {
+                setAddress(session.baseUrl); setCode(''); setManual(true); setFormError(null)
+                setPairReturn('settings'); setPage('pair')
+              })}
+            </div>
+            {session && <div className="danger-zone">
+              <button type="button" className="danger" onClick={() => setConfirm(true)}>{t.forget}</button>
+            </div>}
           </div>}
         </section>}
       </div>
