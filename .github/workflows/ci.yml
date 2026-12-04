@@ -149,6 +149,10 @@ jobs:
         run: python3 .github/scripts/ip_word_audit.py
       - name: Verify packaging entry is ComputerPanel (T07 route-B guard, T27)
         run: python3 .github/scripts/entry_guard.py
+      - name: Verify three-end panel copy key alignment (T31)
+        run: python3 .github/scripts/i18n_check.py
+      - name: Run i18n checker unit tests (T31)
+        run: python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v
       - name: Run media OCR/PII visual gate (F acceptance script when present)
         run: |
           if [ -f acceptance/scripts/ocr_media_audit.py ]; then

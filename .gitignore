@@ -23,8 +23,9 @@ bridge/config.yaml
 bridge/netdeck-bridge
 bridge/bin/
 
-# WebSpatial / Node
-web/node_modules/
+# WebSpatial / Node (no trailing slash: also ignores a symlinked node_modules
+# created from the main checkout in a parallel worktree)
+web/node_modules
 web/dist/
 web/.vite/
 web/.capture-out/

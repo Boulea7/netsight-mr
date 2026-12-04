@@ -11,7 +11,7 @@ SPATIAL_LINT ?= $(firstword $(wildcard ../pico-space-pro-kit/tools/spatial-lint/
 OUT_DIR ?= /tmp/netsight-release
 VERSION ?= v0.2.0
 
-.PHONY: help test test-bridge test-web test-android build build-bridge build-web build-android release-artifacts dev lint-spatial audit audit-ip entry-guard
+.PHONY: help test test-bridge test-web test-android build build-bridge build-web build-android release-artifacts dev lint-spatial audit audit-ip i18n-check entry-guard
 
 help:
 	@echo "NetSight MR — Available Makefile targets:"
@@ -19,8 +19,9 @@ help:
 	@echo "  make build             Build netdeck-bridge, web dist, and Android debug/release APKs"
 	@echo "  make dev               Boot live netdeck-bridge (:9477) + WebSpatial dev UI (:5173)"
 	@echo "  make lint-spatial      Run PICO OS 6 Spatial UI linter across web/ and android/"
-	@echo "  make audit             Run zero-leak + IP-word + entry-guard repo audits"
+	@echo "  make audit             Run zero-leak + IP-word + entry-guard + i18n key audits"
 	@echo "  make audit-ip          Run the third-party brand-word lexicon scan only"
+	@echo "  make i18n-check        Verify Android/Web panel copy key alignment (T31)"
 	@echo "  make entry-guard        Verify the packaged entry is ComputerPanel (T07 route B)"
 	@echo "  make release-artifacts Cross-compile netdeck-bridge + package APKs into $(OUT_DIR)"
 
@@ -88,11 +89,15 @@ lint-spatial:
 	node "$(SPATIAL_LINT)" --strict web
 	node "$(SPATIAL_LINT)" --strict android
 
-audit: audit-ip entry-guard
+audit: audit-ip entry-guard i18n-check
 	@python3 .github/scripts/zero_leak_audit.py
 
 audit-ip:
 	@python3 .github/scripts/ip_word_audit.py
+
+i18n-check:
+	@python3 .github/scripts/i18n_check.py
+	@python3 -m unittest discover -s .github/scripts -p 'test_i18n_check.py' -v >/dev/null
 
 entry-guard:
 	@python3 .github/scripts/entry_guard.py
