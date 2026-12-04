@@ -52,12 +52,24 @@ describe('NetdeckBridgeClient (live v2 contract)', () => {
     localStorage.clear()
   })
 
-  it('builds authenticated WebSocket, MJPEG, and GazeDrop XR beam URLs cleanly', () => {
+  it('builds WebSocket, MJPEG, and GazeDrop XR beam URLs without long-lived token query params (T25)', () => {
+    // T25/M10: the pairing token must never appear in the URL query.
     expect(buildWsUrl('http://127.0.0.1:9477/', '/ws/telemetry', 'tok_abc')).toBe(
-      'ws://127.0.0.1:9477/ws/telemetry?token=tok_abc',
+      'ws://127.0.0.1:9477/ws/telemetry',
     )
     expect(buildAuthedMediaUrl('http://127.0.0.1:9477', '/stream/mac-studio.mjpeg', 'tok_abc')).toBe(
-      'http://127.0.0.1:9477/stream/mac-studio.mjpeg?token=tok_abc',
+      'http://127.0.0.1:9477/stream/mac-studio.mjpeg',
+    )
+    const trickyToken = 'tok/with+special?chars&more'
+    const wsUrl = buildWsUrl('http://127.0.0.1:9477', '/ws/telemetry', trickyToken)
+    const mediaUrl = buildAuthedMediaUrl('http://127.0.0.1:9477', '/stream/mac-studio.mjpeg', trickyToken)
+    expect(wsUrl).not.toContain('token')
+    expect(wsUrl).not.toContain(trickyToken)
+    expect(mediaUrl).not.toContain('token=')
+    expect(mediaUrl).not.toContain(trickyToken)
+    // Existing query strings are preserved without appending credentials.
+    expect(buildAuthedMediaUrl('http://127.0.0.1:9477', '/stream/x.mjpeg?fps=15', 'tok_abc')).toBe(
+      'http://127.0.0.1:9477/stream/x.mjpeg?fps=15',
     )
     expect(
       buildGazeDropBeamUrl({
@@ -268,8 +280,10 @@ describe('NetdeckBridgeClient (live v2 contract)', () => {
     expect(scan.counts.live_ready).toBe(1)
     expect(scan.counts.pairing_required).toBe(1)
     expect(client.getStreamUrl(scan.devices[0])).toBe(
-      'http://127.0.0.1:9477/stream/mac-studio.mjpeg?token=sess_auto_01',
+      'http://127.0.0.1:9477/stream/mac-studio.mjpeg',
     )
+    // T25: the stream URL must not carry the paired token in its query.
+    expect(client.getStreamUrl(scan.devices[0])).not.toContain('sess_auto_01')
     // Devices with has_video:false must NEVER return a fake stream URL
     expect(client.getStreamUrl(scan.devices[1])).toBeUndefined()
     expect(scan.devices[0].actions[0].hold_ms).toBe(1500)

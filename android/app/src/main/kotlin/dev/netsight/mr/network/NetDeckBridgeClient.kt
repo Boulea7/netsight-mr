@@ -76,17 +76,39 @@ class NetDeckBridgeClient(
         }
     }
 
+    /**
+     * Builds a media URL without putting the pairing token in the query string.
+     * Long-lived tokens in URLs leak through logs, history and referrers (T25/M10).
+     * Callers authenticate the request with the Authorization: Bearer header.
+     * Browser-only endpoints that cannot set headers must use the short-lived
+     * one-time ticket contract owned by bridge task T13 instead of `?token=`.
+     * The [token] parameter is accepted for call-site compatibility but never
+     * embedded in the returned URL.
+     */
     fun buildAuthedMediaUrl(baseUrl: String, pathOrUrl: String, token: String?): String {
         val cleanBase = normalizeBaseUrl(baseUrl)
-        val full = if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://") || pathOrUrl.startsWith("rtsp://")) {
+        return if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://") || pathOrUrl.startsWith("rtsp://")) {
             pathOrUrl
         } else {
             val normalizedPath = if (pathOrUrl.startsWith("/")) pathOrUrl else "/$pathOrUrl"
             "$cleanBase$normalizedPath"
         }
-        if (token.isNullOrBlank() || full.startsWith("rtsp://")) return full
-        val sep = if (full.contains('?')) '&' else '?'
-        return "$full${sep}token=${URLEncoder.encode(token, "UTF-8")}"
+    }
+
+    /**
+     * Builds the WebSocket URL without a token query parameter. OkHttp sends the
+     * Authorization header on the WS upgrade (see [openSingleWebSocket]); the
+     * token must never appear in the URL (T25/M10).
+     */
+    fun buildWsUrl(baseUrl: String, wsPath: String): String {
+        val cleanBase = normalizeBaseUrl(baseUrl)
+        val wsBase = when {
+            cleanBase.startsWith("https://") -> "wss://${cleanBase.removePrefix("https://")}"
+            cleanBase.startsWith("http://") -> "ws://${cleanBase.removePrefix("http://")}"
+            else -> "ws://$cleanBase"
+        }
+        val normalizedPath = if (wsPath.startsWith("/")) wsPath else "/$wsPath"
+        return "$wsBase$normalizedPath"
     }
 
     suspend fun fetchHealth(baseUrl: String): Result<HealthResponse> = withContext(Dispatchers.IO) {
@@ -462,18 +484,9 @@ class NetDeckBridgeClient(
         token: String?,
         wsPath: String,
     ): Flow<SingleWsSignal> = callbackFlow {
-        val cleanBase = normalizeBaseUrl(baseUrl)
-        val wsBase = when {
-            cleanBase.startsWith("https://") -> "wss://${cleanBase.removePrefix("https://")}"
-            cleanBase.startsWith("http://") -> "ws://${cleanBase.removePrefix("http://")}"
-            else -> "ws://$cleanBase"
-        }
-        val query = if (!token.isNullOrBlank()) {
-            "?token=${URLEncoder.encode(token, "UTF-8")}"
-        } else {
-            ""
-        }
-        val reqBuilder = Request.Builder().url("$wsBase$wsPath$query")
+        // T25: no long-lived token in the WS URL query; authenticate via Bearer header.
+        val url = buildWsUrl(baseUrl, wsPath)
+        val reqBuilder = Request.Builder().url(url)
         if (!token.isNullOrBlank()) {
             reqBuilder.header("Authorization", "Bearer $token")
         }
