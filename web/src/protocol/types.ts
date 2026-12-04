@@ -1,4 +1,8 @@
-export type AestheticTheme = 'cyber-optics' | 'ctos-minimal'
+// T08 IP rename (candidate names pending user confirmation, see the kanban
+// IP_RENAME_MAP.md section 3.3): the former third-party-derived minimal theme
+// id is now the original 'metro-frost' (都市霜白 / Metro Frost);
+// 'cyber-optics' (赛博光学 / Cyber Optics) was already an original id.
+export type AestheticTheme = 'cyber-optics' | 'metro-frost'
 
 export type RailView = 'stage' | 'signals' | 'bridge'
 
