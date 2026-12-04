@@ -59,4 +59,22 @@ class PanelTokensTest {
         // Unparseable input is returned verbatim rather than throwing.
         assertEquals("not a url", hostPortDisplay("not a url"))
     }
+
+    @Test fun maskedHostPortPrefersSystemNameAndMasksLanAddresses() {
+        // Reported computer name wins; port retained for disambiguation.
+        assertEquals("StudioMac:9477", maskedHostPort("http://192.168.1.20:9477", "StudioMac"))
+        assertEquals("StudioMac", maskedHostPort("https://studio.example", "StudioMac"))
+        // Loopback tunnel endpoint is shown as-is (documented, not device-identifying).
+        assertEquals("127.0.0.1:9477", maskedHostPort("http://127.0.0.1:9477", null))
+        assertEquals("localhost:9477", maskedHostPort("http://localhost:9477", ""))
+        // LAN IPv4 keeps the first two octets only.
+        assertEquals("192.168.*.*:9477", maskedHostPort("http://192.168.1.20:9477", null))
+        assertEquals("10.0.*.*", maskedHostPort("http://10.0.5.12", null))
+        // DNS hostnames and IPv6 are fully masked.
+        assertEquals("***:9477", maskedHostPort("http://desktop.example:9477", null))
+        assertEquals("[***]:9477", maskedHostPort("http://[2001:db8::1]:9477", null))
+        // Bad input never throws.
+        assertEquals("***", maskedHostPort("not a url", null))
+        assertEquals("", maskedHostPort("  ", null))
+    }
 }

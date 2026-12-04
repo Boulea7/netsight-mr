@@ -288,7 +288,8 @@ fun ComputerPanel() {
             override fun handleOnBackPressed() {
                 when (val target = backTarget) {
                     is PanelBackTarget.GoTo -> {
-                        if (target.page == PanelPage.Settings) changeFormOpen = false
+                        // Leaving the Change-computer form by back/Cancel resumes the live poller.
+                        changeFormOpen = false
                         page = target.page
                     }
                     PanelBackTarget.Exit -> Unit
@@ -299,27 +300,37 @@ fun ComputerPanel() {
         onDispose { callback.remove() }
     }
     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(
-            Modifier.fillMaxWidth().toolbarSurface(solid).padding(horizontal = 22.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Image(painterResource(R.drawable.netsight_mark), contentDescription = null,
-                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)))
-            Text("NetSight", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-            if (screen != PanelPage.Settings) {
-                PanelButton(res.getString(R.string.panel_settings), enabled = !pairing && !forgetting, icon = R.drawable.panel_settings_2) {
-                    code = ""
-                    pairingError = null
-                    changeFormOpen = false
-                    settingsReturn = screen
-                    page = PanelPage.Settings
+        BoxWithConstraints(Modifier.fillMaxWidth().toolbarSurface(solid)) {
+            val narrowHeader = maxWidth < 360.dp
+            Row(
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = if (narrowHeader) 12.dp else 22.dp, vertical = 4.dp)
+                    .semantics { contentDescription = res.getString(R.string.panel_nav_landmark) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (narrowHeader) 10.dp else 16.dp),
+            ) {
+                Image(painterResource(R.drawable.netsight_mark), contentDescription = null,
+                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)))
+                Text("NetSight", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.weight(1f))
+                if (screen != PanelPage.Settings) {
+                    PanelButton(
+                        if (narrowHeader) "" else res.getString(R.string.panel_settings),
+                        enabled = !pairing && !forgetting,
+                        icon = R.drawable.panel_settings_2,
+                    ) {
+                        code = ""
+                        pairingError = null
+                        changeFormOpen = false
+                        settingsReturn = screen
+                        page = PanelPage.Settings
+                    }
                 }
-            }
-            PanelButton(if (english) "简体中文" else "English") {
-                english = !english
-                preferences.edit().putBoolean("english", english).apply()
+                PanelButton(res.getString(R.string.panel_language_short), icon = R.drawable.panel_globe) {
+                    english = !english
+                    preferences.edit().putBoolean("english", english).apply()
+                }
             }
         }
         Column(
@@ -348,6 +359,7 @@ fun ComputerPanel() {
                             }
                         } else {
                             ChannelStatus(channelState, res)
+                            PairStepsCard(res)
                         }
                         pairingError?.let { Detail(res.getString(it), alert = true) }
                         if (showHelp || channelState == ChannelUiState.Missing) {
@@ -365,7 +377,12 @@ fun ComputerPanel() {
                             indeterminate = ctaBusy,
                             onClick = { if (manual) connect() else connectLocalWithProbe() },
                         )
-                        PanelButton(res.getString(if (manual) R.string.panel_tunnel else R.string.panel_other), enabled = !pairing) {
+                        // Single secondary path into the alternate connection mode, with a chevron.
+                        PanelButton(
+                            res.getString(if (manual) R.string.panel_tunnel else R.string.panel_other),
+                            enabled = !pairing,
+                            trailingIcon = R.drawable.panel_chevron_right,
+                        ) {
                             manual = !manual
                             code = ""
                             pairingError = null
@@ -380,10 +397,11 @@ fun ComputerPanel() {
                         }
                         if (session != null) {
                             PanelButton(res.getString(R.string.panel_cancel), enabled = !pairing && !forgetting) {
+                                // T21: Cancel aborts the Change-computer form back to the live Home panel.
                                 changeFormOpen = false
                                 code = ""
                                 pairingError = null
-                                page = PanelPage.Settings
+                                page = PanelPage.Home
                             }
                         }
                     }
@@ -428,20 +446,25 @@ fun ComputerPanel() {
                     )
                     PanelPage.Settings -> {
                         Title(res.getString(R.string.panel_settings))
-                        session?.let { Detail(hostPortDisplay(it.baseUrl)) }
+                        session?.let {
+                            Detail(maskedHostPort(it.baseUrl, lastSample?.readings?.hostname))
+                        }
                         TransparencyPreference(
-                            label = res.getString(R.string.panel_reduce_transparency),
-                            enabled = !systemSolid, checked = solid,
+                            label = res.getString(R.string.panel_liquid_glass),
+                            enabled = !systemSolid,
+                            checked = liquidGlassChecked(solid),
                             systemNote = if (systemSolid) res.getString(R.string.panel_system_display) else null,
-                        ) {
-                            reduceTransparency = it
-                            preferences.edit().putBoolean("solid_controls", it).apply()
+                        ) { glassOn ->
+                            // The stored preference is "solid controls"; the switch speaks glass semantics.
+                            reduceTransparency = !glassOn
+                            preferences.edit().putBoolean("solid_controls", !glassOn).apply()
                         }
                         if (forget && session != null) {
                             Detail(res.getString(R.string.panel_forget_ask))
                             PanelButton(
                                 res.getString(if (forgetting) R.string.panel_forgetting else R.string.panel_forget),
                                 primary = true,
+                                destructive = true,
                                 enabled = !forgetting,
                             ) {
                                 val current = session ?: return@PanelButton
@@ -469,14 +492,27 @@ fun ComputerPanel() {
                             PanelButton(res.getString(R.string.panel_cancel), enabled = !forgetting) { forget = false }
                         } else {
                             PanelButton(res.getString(R.string.panel_done), primary = true, enabled = !forgetting) { page = PanelPage.Home }
-                            if (session != null) PanelButton(res.getString(R.string.panel_change), enabled = !forgetting) {
+                            if (session != null) PanelButton(
+                                res.getString(R.string.panel_change),
+                                enabled = !forgetting,
+                                trailingIcon = R.drawable.panel_chevron_right,
+                            ) {
                                 manual = true
                                 code = ""
                                 pairingError = null
                                 changeFormOpen = true
                                 page = PanelPage.Pair
                             }
-                            if (session != null) PanelButton(res.getString(R.string.panel_forget), enabled = !forgetting) { forget = true }
+                            // Destructive separation (DestructiveGap): extra vertical rhythm and a
+                            // visually downgraded alert-tinted action rather than a loud equal button.
+                            if (session != null) {
+                                Spacer(Modifier.height(14.dp))
+                                PanelButton(
+                                    res.getString(R.string.panel_forget),
+                                    enabled = !forgetting,
+                                    destructive = true,
+                                ) { forget = true }
+                            }
                         }
                     }
                 }
@@ -769,6 +805,8 @@ internal fun PanelButton(
     primary: Boolean = false,
     enabled: Boolean = true,
     icon: Int? = null,
+    trailingIcon: Int? = null,
+    destructive: Boolean = false,
     indeterminate: Boolean = false,
     onClick: () -> Unit,
 ) {
@@ -779,6 +817,12 @@ internal fun PanelButton(
     val pressed by interactions.collectIsPressedAsState()
     val background = when {
         !enabled -> Field
+        destructive && primary && pressed -> Color(0xFF6E2D18)
+        destructive && primary && hovered -> Color(0xFF9C462B)
+        destructive && primary -> PanelTokens.alert
+        destructive && pressed -> Color(0xFFF2DDD3)
+        destructive && hovered -> Color(0xFFF4E2D9)
+        destructive -> PanelTokens.alertSurface
         primary && pressed -> PanelTokens.tintPressed
         primary && hovered -> PanelTokens.tintHover
         primary -> Tint
@@ -786,16 +830,25 @@ internal fun PanelButton(
         hovered -> PanelTokens.ghostHover
         else -> PanelTokens.ghost
     }
-    Box(Modifier.heightIn(min = 60.dp).clip(shape)
+    val labelColor = when {
+        !enabled -> Secondary
+        destructive && primary -> PanelTokens.onTint
+        destructive -> PanelTokens.alert
+        primary -> PanelTokens.onTint
+        else -> Ink
+    }
+    Box(Modifier.heightIn(min = 60.dp).widthIn(min = 56.dp).clip(shape)
         .background(background)
         .border(2.dp, if (enabled && focused) Tint else Color.Transparent, shape)
         .clickable(interactionSource = interactions, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = if (primary) 26.dp else 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (icon != null) Image(painterResource(icon), null, Modifier.size(19.dp), colorFilter = ColorFilter.tint(Ink))
+            if (icon != null) Image(painterResource(icon), null, Modifier.size(19.dp), colorFilter = ColorFilter.tint(labelColor))
             if (indeterminate) PanelBusyIndicator()
-            Text(label, color = when { !enabled -> Secondary; primary -> PanelTokens.onTint; else -> Ink },
+            Text(label, color = labelColor,
                 fontSize = PanelTokens.BUTTON_SIZE.sp, fontWeight = FontWeight.Medium)
+            if (trailingIcon != null) Image(painterResource(trailingIcon), null, Modifier.size(18.dp),
+                colorFilter = ColorFilter.tint(labelColor))
         }
     }
 }
@@ -831,6 +884,29 @@ internal fun PanelProgressBar(progress: Float, modifier: Modifier = Modifier) {
         if (clamped > 0f) {
             drawRoundRect(Tint, size = Size(size.width * clamped, size.height),
                 cornerRadius = CornerRadius(radius, radius))
+        }
+    }
+}
+
+/** Three-step first-run guide for the zero-device Pair screen (T21/X9). */
+@Composable
+private fun PairStepsCard(res: Resources) {
+    val steps = listOf(R.string.panel_step_1, R.string.panel_step_2, R.string.panel_step_3)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(PanelTokens.surfaceTint)
+            .border(1.dp, Separator, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        steps.forEachIndexed { index, stepRes ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(26.dp).clip(CircleShape).background(Tint), contentAlignment = Alignment.Center) {
+                    Text("${index + 1}", color = PanelTokens.onTint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(res.getString(stepRes), color = Ink, fontSize = PanelTokens.LABEL_SIZE.sp,
+                    lineHeight = 20.sp, modifier = Modifier.weight(1f))
+            }
         }
     }
 }

@@ -59,4 +59,10 @@
     <string name="panel_help_adb_cmd">adb reverse tcp:9477 tcp:9477</string>
     <string name="panel_help_ssh_label">SSH 反向</string>
     <string name="panel_help_ssh_cmd">ssh -fN -R 9477:127.0.0.1:9477 spacepro</string>
+    <string name="panel_language_short">EN/中</string>
+    <string name="panel_nav_landmark">面板操作</string>
+    <string name="panel_liquid_glass">液态玻璃</string>
+    <string name="panel_step_1">在电脑上启动 NetSight 伴侣。</string>
+    <string name="panel_step_2">通过 USB、adb 反向或 SSH 隧道建立连接通道。</string>
+    <string name="panel_step_3">点击「连接此电脑」，或在局域网使用六位配对码。</string>
 </resources>

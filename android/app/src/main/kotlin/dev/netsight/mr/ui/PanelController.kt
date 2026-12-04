@@ -48,3 +48,11 @@ internal suspend fun forgetPanelSession(
 /** True when a failure is a transport-level problem worth the channel/help guidance. */
 internal fun isTransportFailure(error: Throwable): Boolean =
     error is IOException && error !is HostHttpException && error !is PairScopeRejectedException
+
+/**
+ * The transparency preference is stored as "solid controls" (true = reduced/opaque). The T21
+ * Settings switch is labeled "Liquid glass" with checked = glass enabled, so the checked state is
+ * the inverse of the solid flag. When the device forces solid controls the switch is disabled and
+ * shows the system-note.
+ */
+internal fun liquidGlassChecked(solidControls: Boolean): Boolean = !solidControls

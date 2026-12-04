@@ -92,3 +92,28 @@ internal fun hostPortDisplay(baseUrl: String): String {
         if (uri.port > 0) "$host:${uri.port}" else host
     }.getOrDefault(trimmed)
 }
+
+/**
+ * Privacy-masked settings address (T21/DoD14): prefer the companion-reported system name, keep the
+ * port for disambiguation; otherwise mask the host so screenshots never expose a LAN address.
+ * Loopback is shown as-is because it is the documented tunnel endpoint, not a device identifier.
+ */
+internal fun maskedHostPort(baseUrl: String, systemName: String?): String {
+    val trimmed = baseUrl.trim()
+    if (trimmed.isEmpty()) return ""
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return "***"
+    val portPart = if (uri.port > 0) ":${uri.port}" else ""
+    val name = systemName?.trim().orEmpty()
+    if (name.isNotBlank()) return "$name$portPart"
+    val host = uri.host?.takeIf { it.isNotBlank() } ?: return "***$portPart"
+    val maskedHost = when {
+        host == "127.0.0.1" || host == "localhost" || host == "::1" -> host
+        host.contains(':') -> "[***]" // IPv6
+        host.matches(Regex("\\d+\\.\\d+\\.\\d+\\.\\d+")) -> {
+            val octets = host.split('.')
+            "${octets[0]}.${octets[1]}.*.*"
+        }
+        else -> "***" // DNS hostname
+    }
+    return "$maskedHost$portPart"
+}

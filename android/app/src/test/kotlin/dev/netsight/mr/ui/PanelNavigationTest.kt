@@ -36,15 +36,16 @@ class PanelNavigationTest {
         )
     }
 
-    @Test fun pairWithSessionOrOpenChangeFormReturnsToSettings() {
-        assertEquals(PanelBackTarget.GoTo(PanelPage.Settings), target(PanelPage.Pair, hasSession = true))
+    @Test fun pairWithSessionOrOpenChangeFormReturnsHome() {
+        // T21: Cancel/back on the Change-computer form aborts to the live Home panel.
+        assertEquals(PanelBackTarget.GoTo(PanelPage.Home), target(PanelPage.Pair, hasSession = true))
         assertEquals(
-            PanelBackTarget.GoTo(PanelPage.Settings),
+            PanelBackTarget.GoTo(PanelPage.Home),
             target(PanelPage.Pair, hasSession = true, changeFormOpen = true),
         )
         // The change form can remain open across the effective-page mapping.
         assertEquals(
-            PanelBackTarget.GoTo(PanelPage.Settings),
+            PanelBackTarget.GoTo(PanelPage.Home),
             target(PanelPage.Pair, hasSession = false, changeFormOpen = true),
         )
     }

@@ -96,4 +96,11 @@ class ComputerPanelStateTest {
         assertFalse(isTransportFailure(HostHttpException(502)))
         assertFalse(isTransportFailure(PairScopeRejectedException(emptyList())))
     }
+
+    @Test fun liquidGlassSwitchCheckedIsInverseOfSolidPreference() {
+        // Stored pref solid_controls=true means opaque/reduced -> glass switch off.
+        assertFalse(liquidGlassChecked(solidControls = true))
+        // Default (no solid override) -> glass on.
+        assertTrue(liquidGlassChecked(solidControls = false))
+    }
 }
