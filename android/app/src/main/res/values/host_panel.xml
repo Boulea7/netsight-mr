@@ -16,6 +16,7 @@
     <string name="panel_error_code">Check the current pairing code on your computer and try again.</string>
     <string name="panel_error_limit">Too many attempts. Wait a moment and try again with a fresh code.</string>
     <string name="panel_error_expired">Your pairing has expired. Connect this computer again.</string>
+    <string name="panel_error_scope">The companion on this computer uses a different permission set. Update the NetSight companion on the computer to the latest version, then retry or pair again.</string>
     <string name="panel_error_address">Enter an HTTPS address. A local tunnel can use http://127.0.0.1:9477.</string>
     <string name="panel_error_data">The companion did not return computer readings. Check its version and retry.</string>
     <string name="panel_live">Connected</string>
@@ -27,8 +28,9 @@
     <string name="panel_gpu">Graphics</string>
     <string name="panel_unavailable">No data</string>
     <string name="panel_ram_detail">%1$s GiB of %2$s GiB used</string>
-    <string name="panel_settings">Connection settings</string>
+    <string name="panel_settings">Settings</string>
     <string name="panel_forget">Unpair</string>
+    <string name="panel_forgetting">Removing pairing…</string>
     <string name="panel_forget_ask">Remove the pairing for this computer?</string>
     <string name="panel_done">Done</string>
     <string name="panel_cancel">Cancel</string>
@@ -41,5 +43,32 @@
     <string name="panel_history_scope">The latest 12 records from this connection, newest first.</string>
     <string name="panel_back_live">Back to status</string>
     <string name="panel_received">Time</string>
+    <string name="panel_col_time">Time</string>
+    <string name="panel_col_cpu">CPU</string>
+    <string name="panel_col_ram">Memory</string>
+    <string name="panel_col_gpu">GPU</string>
     <string name="panel_missed">No sample received</string>
+    <string name="panel_channel_checking">Checking the channel to the computer…</string>
+    <string name="panel_channel_ready">Channel to the computer is ready · one-tap pairing available</string>
+    <string name="panel_channel_missing">No channel from the headset to the computer was detected. Start the NetSight companion on the computer and set up one of the paths below.</string>
+    <string name="panel_how_to_connect">How to connect</string>
+    <string name="panel_help_intro">Run one of these on the computer. The bridge listens on port 9477; the command forwards that port to the headset loopback.</string>
+    <string name="panel_help_tunnel_label">Tunnel tool (recommended)</string>
+    <string name="panel_help_tunnel_cmd">spacepro netdeck tunnel --port 9477</string>
+    <string name="panel_help_adb_label">ADB reverse</string>
+    <string name="panel_help_adb_cmd">adb reverse tcp:9477 tcp:9477</string>
+    <string name="panel_help_ssh_label">SSH reverse</string>
+    <string name="panel_help_ssh_cmd">ssh -fN -R 9477:127.0.0.1:9477 spacepro</string>
+    <string name="panel_language_short">EN/中</string>
+    <string name="panel_nav_landmark">Panel actions</string>
+    <string name="panel_liquid_glass">Liquid glass</string>
+    <string name="panel_step_1">Start the NetSight companion on your computer.</string>
+    <string name="panel_step_2">Connect the channel with USB, adb reverse or an SSH tunnel.</string>
+    <string name="panel_step_3">Tap “Connect this computer”, or use a six-digit pairing code over LAN.</string>
+    <!-- T31: inline validation guidance for the manual pairing form, mirrored with the Web panel. -->
+    <string name="panel_hint_address">Use a host name or full address, e.g. 127.0.0.1:9477 or pc.example:9477. Remote hosts use HTTPS by default.</string>
+    <string name="panel_hint_address_invalid">Invalid address: enter a host name or full address such as 127.0.0.1:9477 or https://pc.example:9477, without a path.</string>
+    <string name="panel_hint_code">Enter the six-digit code shown in the NetSight companion on your computer.</string>
+    <string name="panel_hint_code_incomplete">The code is six digits; %1$d more to enter.</string>
+    <string name="panel_hint_cta_need_fields">Enter a valid companion address and the six-digit code to enable pairing.</string>
 </resources>
