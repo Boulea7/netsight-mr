@@ -40,7 +40,7 @@ class HeadsetNetworkSmokeRunner : Instrumentation() {
         try {
             val app = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
             out.putLong("version_code", app.longVersionCode)
-            if (!sameUid || !plainApplication || ctx.packageName != "dev.netsight.mr" || app.longVersionCode != 4L) {
+            if (!sameUid || !plainApplication || ctx.packageName != "dev.netsight.mr" || app.longVersionCode != 5L) {
                 state = "wrong_target"
             } else {
                 val manager = ctx.getSystemService(ConnectivityManager::class.java)
@@ -60,12 +60,24 @@ class HeadsetNetworkSmokeRunner : Instrumentation() {
         }
         latest?.let { result ->
             out.putString("default_transport", result.path.transport.name)
+            out.putBoolean("default_route_available_for_probe", result.path.canProbeDefaultRoute)
+            out.putString("wifi_observation_status", when (result.path.wifiObservation) {
+                WifiObservation.NotSampled -> "not_sampled"
+                WifiObservation.Associated -> "associated"
+                WifiObservation.NotAssociated -> "queried_not_associated"
+                WifiObservation.NoReport -> "queried_no_report"
+                WifiObservation.Denied -> "permission_denied"
+            })
+            result.path.wifiSource?.let {
+                out.putString("wifi_observation_source", if (it == WifiSource.WifiManager) "wifi_manager" else "default_network_capabilities")
+            }
             result.path.wifiRxMbps?.let {
                 out.putInt("wifi_android_rx_mbps", it)
                 out.putInt("wifi_negotiated_rx_mbps", it)
             }
             val mlo = result.path.mlo
             out.putString("wifi_mlo_public_status", when {
+                result.path.wifiObservation != WifiObservation.Associated -> "not_sampled"
                 mlo == null -> "not_reported"
                 mlo.links.isNotEmpty() -> "visible_links"
                 mlo.confirmed -> "confirmed_no_visible_links"

@@ -27,41 +27,64 @@ import okhttp3.Response
 
 internal enum class AppTransport { Offline, Vpn, Wifi, Ethernet, Cellular, Other, Unknown }
 internal enum class CheckIssue { Timeout, Dns, Tls, Connect, Http, UnexpectedReply, Range, Incomplete }
+internal enum class WifiObservation { NotSampled, Associated, NotAssociated, NoReport, Denied }
+internal enum class WifiSource { DefaultNetwork, WifiManager }
 internal data class AppPath(
     val transport: AppTransport,
     val networkHandle: Long? = null,
     val wifiRxMbps: Int? = null,
     val systemProxy: Boolean = false,
     val mlo: WifiMloReadings? = null,
-)
+    val wifiObservation: WifiObservation = if (wifiRxMbps != null || mlo != null) WifiObservation.Associated else WifiObservation.NotSampled,
+    val wifiSource: WifiSource? = null,
+) {
+    val canProbeDefaultRoute: Boolean
+        get() = transport != AppTransport.Offline && (transport != AppTransport.Unknown || networkHandle != null)
+}
 
+private class WifiSnapshot(val state: WifiObservation, val source: WifiSource?, val info: WifiInfo? = null)
+
+/** Wi-Fi can remain associated even when Android exposes no default network to this UID. */
 @Suppress("DEPRECATION")
-internal fun appPath(manager: ConnectivityManager, radio: WifiManager?): AppPath = try {
-    val active = manager.activeNetwork
-    if (active == null) {
-        AppPath(AppTransport.Offline)
-    } else {
-        val caps = manager.getNetworkCapabilities(active)
-        val transport = when {
-            caps == null -> AppTransport.Unknown
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> AppTransport.Vpn
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> AppTransport.Wifi
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> AppTransport.Ethernet
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> AppTransport.Cellular
-            else -> AppTransport.Other
+private fun readRadio(caps: NetworkCapabilities?, radio: WifiManager?): WifiSnapshot {
+    val fromDefault = try {
+        (caps?.transportInfo as? WifiInfo)?.takeIf { it.supplicantState == SupplicantState.COMPLETED }
+    } catch (_: SecurityException) { null }
+    if (fromDefault != null) return WifiSnapshot(WifiObservation.Associated, WifiSource.DefaultNetwork, fromDefault)
+    if (radio == null) return WifiSnapshot(WifiObservation.NotSampled, null)
+    return try {
+        val info = radio.connectionInfo
+        when {
+            info == null -> WifiSnapshot(WifiObservation.NoReport, WifiSource.WifiManager)
+            info.supplicantState != SupplicantState.COMPLETED -> WifiSnapshot(WifiObservation.NotAssociated, WifiSource.WifiManager)
+            else -> WifiSnapshot(WifiObservation.Associated, WifiSource.WifiManager, info)
         }
-        // A VPN often hides WifiInfo. The current radio association describes the local link only.
-        val wifi = try {
-            caps?.transportInfo as? WifiInfo ?: if (transport == AppTransport.Vpn || transport == AppTransport.Wifi) {
-                radio?.connectionInfo?.takeIf { it.supplicantState == SupplicantState.COMPLETED }
-            } else null
-        } catch (_: SecurityException) { null }
-        val proxy = try { manager.defaultProxy != null } catch (_: SecurityException) { false }
-        AppPath(transport, active.networkHandle, wifi?.rxLinkSpeedMbps?.takeIf { it >= 0 }, proxy,
-            wifi?.let(::readWifiMlo))
+    } catch (_: SecurityException) {
+        WifiSnapshot(WifiObservation.Denied, WifiSource.WifiManager)
+    } catch (_: RuntimeException) {
+        WifiSnapshot(WifiObservation.NoReport, WifiSource.WifiManager)
     }
-} catch (_: SecurityException) {
-    AppPath(AppTransport.Unknown)
+}
+
+internal fun appPath(manager: ConnectivityManager, radio: WifiManager?): AppPath {
+    var routeDenied = false
+    val active = try { manager.activeNetwork } catch (_: SecurityException) { routeDenied = true; null }
+    val caps = try { active?.let(manager::getNetworkCapabilities) } catch (_: SecurityException) { null }
+    val transport = when {
+        routeDenied -> AppTransport.Unknown
+        active == null -> AppTransport.Offline
+        caps == null -> AppTransport.Unknown
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> AppTransport.Vpn
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> AppTransport.Wifi
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> AppTransport.Ethernet
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> AppTransport.Cellular
+        else -> AppTransport.Other
+    }
+    val wireless = readRadio(caps, radio)
+    val wifi = wireless.info
+    val proxy = active != null && try { manager.defaultProxy != null } catch (_: SecurityException) { false }
+    return AppPath(transport, active?.networkHandle, wifi?.rxLinkSpeedMbps?.takeIf { it >= 0 }, proxy,
+        wifi?.let(::readWifiMlo), wireless.state, wireless.source)
 }
 
 internal data class NetworkReading(
@@ -212,7 +235,7 @@ internal suspend fun runHeadsetCheck(
     val path = readPath()
     var result = HeadsetCheckResult(path)
     update(result)
-    if (path.transport == AppTransport.Offline) return
+    if (!path.canProbeDefaultRoute) return
     fun publish(next: HeadsetCheckResult): Boolean {
         val current = readPath()
         if (current.networkHandle != path.networkHandle || current.transport != path.transport ||

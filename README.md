@@ -8,6 +8,8 @@ NetSight 在 PICO Space Pro 的共享空间显示已配对电脑的处理器、�
 
 0.3.1 单列 Android 报告的接收速率。使用 Wi-Fi 7 多链路时，向下可看系统公开的各条链路、信道、状态和收发速率；缺测保留「未报告」，系统上报 0 时显示 0。Wi-Fi 7 标志本身不能确认已启用多链路。比较实际下载表现请看 1 MiB 文件样本。[Android WifiInfo](https://developer.android.com/reference/android/net/wifi/WifiInfo) · [Android MloLink](https://developer.android.com/reference/android/net/wifi/MloLink)
 
+0.3.2 分别检查 Wi-Fi 无线关联与本应用的默认网络。息屏或系统限制访问时，已关联的接入点仍可能提供无线读数，诊断页会继续显示系统公开的分链。当前 UID 没有可用默认网络时，DNS、HTTPS 和下载均不发起。[Android 默认网络](https://developer.android.com/reference/android/net/ConnectivityManager#getActiveNetwork()) · [Wi-Fi 关联信息](https://developer.android.com/reference/android/net/wifi/WifiManager#getConnectionInfo())
+
 在「系统状态」打开「最近采样」，可按时间比较本次连接最近 12 次读取的 CPU、内存和 GPU。百分比保留伴侣提供的一位小数，内存容量以 GiB 显示。断线期间显示「未收到采样」，恢复后继续记录。两端仅在当前会话内存中保留这些读数。[应用图标来源](docs/APP_ICON.md)
 
 ![最近采样按一位小数显示 CPU 和内存，GPU 一栏显示暂无读数](docs/media/windows-samples-decimal.webp)

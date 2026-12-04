@@ -102,16 +102,15 @@ internal fun HeadsetNetworkPanel(res: Resources, locale: Locale, previous: Compl
         AppTransport.Unknown -> R.string.net_unknown
         AppTransport.Offline -> R.string.net_offline
     }) + if (current.path.systemProxy) res.getString(R.string.net_proxy) else "")
-    if (current.networkChanged) {
-        Detail(res.getString(R.string.net_changed), alert = true)
-        return
-    }
-    if (current.path.transport == AppTransport.Offline) {
-        Detail(res.getString(R.string.net_offline_hint), alert = true)
-        return
-    }
     val format = remember(locale) { NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 } }
-    if (current.path.wifiRxMbps != null || current.path.transport in setOf(AppTransport.Vpn, AppTransport.Wifi)) {
+    NetworkLine(res.getString(R.string.net_wireless), res.getString(when (current.path.wifiObservation) {
+        WifiObservation.Associated -> R.string.net_wireless_connected
+        WifiObservation.NotAssociated -> R.string.net_wireless_disconnected
+        WifiObservation.NotSampled -> R.string.net_wireless_unchecked
+        WifiObservation.NoReport -> R.string.net_wireless_no_report
+        WifiObservation.Denied -> R.string.net_wireless_denied
+    }))
+    if (current.path.wifiObservation == WifiObservation.Associated) {
         val link = current.path.wifiRxMbps?.let { res.getString(R.string.net_link_value, format.format(it)) }
             ?: res.getString(R.string.net_unknown)
         val note = when {
@@ -128,19 +127,25 @@ internal fun HeadsetNetworkPanel(res: Resources, locale: Locale, previous: Compl
         reading.issue == null -> value(reading)
         else -> issueText(res, reading)
     }
-    NetworkLine(res.getString(R.string.net_dns), detail(current.dns) { res.getString(R.string.net_dns_ok, it.elapsedMs) })
-    NetworkLine(res.getString(R.string.net_https), detail(current.store) { res.getString(R.string.net_store_ok, it.elapsedMs) })
-    NetworkLine(res.getString(R.string.net_download), detail(current.download) {
-        val speed = it.megabitsPerSecond
-        if (speed != null) res.getString(R.string.net_speed, format.format(speed), it.elapsedMs)
-        else res.getString(R.string.net_speed_below_clock)
-    })
-    Detail(res.getString(when {
-        current.store?.issue == null && current.store != null && current.dns?.issue != null -> R.string.net_dns_split
-        current.store?.issue != null && current.download?.issue == null && current.download != null -> R.string.net_store_split
-        current.download?.issue != null && current.store?.issue == null && current.store != null -> R.string.net_download_split
-        else -> R.string.net_scope
-    }))
+    when {
+        current.networkChanged -> NetworkLine(res.getString(R.string.net_internet), res.getString(R.string.net_changed))
+        !current.path.canProbeDefaultRoute -> NetworkLine(res.getString(R.string.net_internet), res.getString(R.string.net_offline_hint))
+        else -> {
+            NetworkLine(res.getString(R.string.net_dns), detail(current.dns) { res.getString(R.string.net_dns_ok, it.elapsedMs) })
+            NetworkLine(res.getString(R.string.net_https), detail(current.store) { res.getString(R.string.net_store_ok, it.elapsedMs) })
+            NetworkLine(res.getString(R.string.net_download), detail(current.download) {
+                val speed = it.megabitsPerSecond
+                if (speed != null) res.getString(R.string.net_speed, format.format(speed), it.elapsedMs)
+                else res.getString(R.string.net_speed_below_clock)
+            })
+            Detail(res.getString(when {
+                current.store?.issue == null && current.store != null && current.dns?.issue != null -> R.string.net_dns_split
+                current.store?.issue != null && current.download?.issue == null && current.download != null -> R.string.net_store_split
+                current.download?.issue != null && current.store?.issue == null && current.store != null -> R.string.net_download_split
+                else -> R.string.net_scope
+            }))
+        }
+    }
     val links = current.path.mlo?.links.orEmpty()
     if (links.isNotEmpty()) {
         Divider()
@@ -168,8 +173,10 @@ internal fun HeadsetNetworkPanel(res: Resources, locale: Locale, previous: Compl
 private fun NetworkLine(label: String, value: String) {
     BoxWithConstraints(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
         if (maxWidth >= 470.dp) {
+            val labelWidth = if (maxWidth >= 600.dp) 210.dp else 180.dp
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text(label, modifier = Modifier.width(180.dp), color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(label, modifier = Modifier.width(labelWidth), color = Ink,
+                    fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Detail(value)
             }
         } else {

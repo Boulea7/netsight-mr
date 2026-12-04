@@ -15,8 +15,15 @@
     <string name="net_other">其他网络</string>
     <string name="net_unknown">系统未提供</string>
     <string name="net_proxy"> · 已配置系统代理</string>
-    <string name="net_offline">未连接</string>
-    <string name="net_offline_hint">连接 Wi-Fi 或有线网络后，再点「重新检测」。</string>
+    <string name="net_offline">系统未提供可用默认网络</string>
+    <string name="net_offline_hint">域名解析、HTTPS 和下载均未测。默认网络可用后可重新检测。</string>
+    <string name="net_wireless">Wi-Fi 无线关联</string>
+    <string name="net_wireless_connected">已关联接入点</string>
+    <string name="net_wireless_disconnected">系统未确认已关联</string>
+    <string name="net_wireless_unchecked">未采样</string>
+    <string name="net_wireless_no_report">已查询，系统未提供数据</string>
+    <string name="net_wireless_denied">系统限制读取</string>
+    <string name="net_internet">互联网检测</string>
     <string name="net_changed">检测期间默认网络已切换，请重新检测。</string>
     <string name="net_link">Android 报告的接收速率</string>
     <string name="net_link_value">%1$s Mbps · 单个 Wi-Fi 物理层读数</string>

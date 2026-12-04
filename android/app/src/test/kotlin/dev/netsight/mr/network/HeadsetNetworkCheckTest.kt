@@ -106,6 +106,23 @@ class HeadsetNetworkCheckTest {
         assertEquals(listOf(HeadsetCheckResult(offline)), out)
     }
 
+    @Test fun missingDefaultRoutePreservesAssociatedRadioAndSkipsEveryNetworkRequest() = runBlocking {
+        val link = WifiLinkReading(1, LinkBand.Ghz5, 36, LinkState.Active, 864, 720, true)
+        for (transport in listOf(AppTransport.Offline, AppTransport.Unknown)) {
+            val path = AppPath(transport, wifiRxMbps = 432, mlo = WifiMloReadings(true, listOf(link)),
+                wifiObservation = WifiObservation.Associated, wifiSource = WifiSource.WifiManager)
+            val reports = mutableListOf<HeadsetCheckResult>()
+            runHeadsetCheck({ path }, { error("No default route for DNS") }, client { error("No default route for HTTP") }, reports::add)
+            val result = reports.single()
+            assertFalse(result.path.canProbeDefaultRoute)
+            assertEquals(listOf(link), result.path.mlo?.links)
+            assertEquals(432, result.path.wifiRxMbps)
+            assertNull(result.dns)
+            assertNull(result.store)
+            assertNull(result.download)
+        }
+    }
+
     @Test fun aCancelledRunCannotPublishALateSpeedOrStartADownload() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
