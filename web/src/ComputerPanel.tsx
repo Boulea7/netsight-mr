@@ -107,7 +107,7 @@ function SampleHistory({ history, language, onBack }: { history: HostSample[]; l
   useEffect(() => { title.current?.focus({ preventScroll: true }) }, [])
   const fmtPercent = new Intl.NumberFormat(language, percentOptions)
   const clock = new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
-  return <section aria-labelledby="sample-title" onKeyDown={e => { if (e.key === 'Escape') onBack() }}>
+  return <section aria-labelledby="sample-title">
     <div className="section-heading"><h1 id="sample-title" ref={title} tabIndex={-1}>{t.history}</h1><button type="button" onClick={onBack}>{t.backLive}</button></div>
     <p className="history-note">{t.historyScope}</p>
     <table className="sample-history" aria-labelledby="sample-title">
@@ -142,6 +142,11 @@ export function ComputerPanel() {
   const [formError, setFormError] = useState<Message | null>(null)
   const [confirm, setConfirm] = useState(false)
   const [scopeMismatch, setScopeMismatch] = useState(false)
+  // T04 back navigation: remember where Settings/Pair were opened from so Escape
+  // mirrors the headset system-back hierarchy (History→Home, Settings→source,
+  // session Pair→Settings; root Pair/Home have no web back destination).
+  const [settingsReturn, setSettingsReturn] = useState<Page>('home')
+  const [pairReturn, setPairReturn] = useState<Page>('settings')
   const [history, setHistory] = useState<HostSample[]>([])
   const sample = history.find(entry => entry.data !== null)
   const [offline, setOffline] = useState(false)
@@ -164,6 +169,21 @@ export function ComputerPanel() {
     document.title = 'NetSight · ' + (visible === 'home' ? t.home : visible === 'pair' ? t.link : visible === 'history' ? t.history : t.options)
     try { localStorage.setItem('netsight_locale', language === 'zh' ? 'zh-CN' : 'en-US') } catch { /* optional */ }
   }, [language, visible, t])
+
+  // T04: Web counterpart of the Android Compose BackHandler. Escape walks the
+  // same page/session hierarchy as the headset Y/B/system back gesture.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+      if (visible === 'history') setPage('home')
+      else if (visible === 'settings') setPage(settingsReturn)
+      else if (visible === 'pair' && session) setPage(pairReturn)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [visible, session, settingsReturn, pairReturn])
 
   useEffect(() => {
     if (!session || !polling) return
@@ -279,7 +299,11 @@ export function ComputerPanel() {
       <header enable-xr={!solid}>
         <span className="mark"><img src="/icons/app-192.png" width="33" height="33" alt="" /><span>NetSight</span></span>
         <nav aria-label={t.options}>
-          {visible !== 'settings' && <button type="button" className="settings-button" disabled={busy} onClick={() => { setCode(''); setPage('settings') }}>
+          {visible !== 'settings' && <button type="button" className="settings-button" disabled={busy} onClick={() => {
+            setCode('')
+            setSettingsReturn(visible === 'history' ? 'history' : visible === 'pair' ? 'pair' : 'home')
+            setPage('settings')
+          }}>
             <img src="/lucide/settings-2.svg" alt="" width="18" height="18" />{t.options}
           </button>}
           {button(language === 'zh' ? 'English' : '简体中文', () => setLanguage(language === 'zh' ? 'en' : 'zh'))}
@@ -367,8 +391,11 @@ export function ComputerPanel() {
               {button(t.cancel, () => setConfirm(false))}
             </div>
           </> : <div className="actions">
-            {button(t.done, () => setPage('home'), true)}
-            {session && button(t.change, () => { setAddress(session.baseUrl); setCode(''); setManual(true); setFormError(null); setPage('pair') })}
+            {button(t.done, () => setPage(settingsReturn), true)}
+            {session && button(t.change, () => {
+              setAddress(session.baseUrl); setCode(''); setManual(true); setFormError(null)
+              setPairReturn('settings'); setPage('pair')
+            })}
             {session && button(t.forget, () => setConfirm(true))}
           </div>}
         </section>}

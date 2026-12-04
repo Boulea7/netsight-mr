@@ -234,4 +234,63 @@ describe('paired computer', () => {
     ))
     expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
   })
+
+  describe('Escape back navigation (T04 Web counterpart of BackHandler)', () => {
+    it('goes from History back to Home on Escape', async () => {
+      saveStoredBridgeSession(origin, session.token)
+      vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+      render(<ComputerPanel />)
+      await screen.findByRole('heading', { name: 'Fixture computer' })
+      fireEvent.click(screen.getByRole('button', { name: '最近采样' }))
+      expect(screen.getByRole('table')).toBeVisible()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(await screen.findByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+      expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    })
+
+    it('returns Settings to Home when opened from Home', async () => {
+      saveStoredBridgeSession(origin, session.token)
+      vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+      render(<ComputerPanel />)
+      await screen.findByRole('heading', { name: 'Fixture computer' })
+      fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+      expect(screen.getByRole('heading', { name: '连接设置' })).toBeVisible()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(await screen.findByRole('heading', { name: 'Fixture computer' })).toBeVisible()
+    })
+
+    it('returns Settings to the root Pair screen when opened while unpaired and stays there on a second Escape', () => {
+      vi.stubGlobal('fetch', vi.fn())
+      render(<ComputerPanel />)
+      expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+      expect(screen.getByRole('heading', { name: '连接设置' })).toBeVisible()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
+    })
+
+    it('returns the change-computer Pair screen to Settings on Escape', async () => {
+      saveStoredBridgeSession(origin, session.token)
+      vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+      render(<ComputerPanel />)
+      await screen.findByRole('heading', { name: 'Fixture computer' })
+      fireEvent.click(screen.getByRole('button', { name: '连接设置' }))
+      fireEvent.click(screen.getByRole('button', { name: '更换电脑' }))
+      expect(await screen.findByLabelText('伴侣地址')).toHaveValue(origin)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(await screen.findByRole('heading', { name: '连接设置' })).toBeVisible()
+    })
+
+    it('does not navigate on Escape while focus is in a text field', () => {
+      render(<ComputerPanel />)
+      fireEvent.click(screen.getByRole('button', { name: '使用配对码' }))
+      const codeInput = screen.getByLabelText('六位配对码')
+      fireEvent.change(codeInput, { target: { value: '123' } })
+      fireEvent.keyDown(codeInput, { key: 'Escape' })
+      expect(screen.getByLabelText('六位配对码')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: '连接电脑' })).toBeVisible()
+    })
+  })
 })
