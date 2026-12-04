@@ -111,8 +111,8 @@ function SampleHistory({ history, language, onBack }: { history: HostSample[]; l
     <div className="section-heading"><h1 id="sample-title" ref={title} tabIndex={-1}>{t.history}</h1><button type="button" onClick={onBack}>{t.backLive}</button></div>
     <p className="history-note">{t.historyScope}</p>
     <table className="sample-history" aria-labelledby="sample-title">
-      <thead><tr>{[t.received, 'CPU', t.ram, 'GPU'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-      <tbody>{history.map((entry, index) => <tr key={entry.time.getTime() + '-' + index}>
+      <thead><tr>{[t.received, t.cpu, t.ram, t.gpu].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+      <tbody>{history.map(entry => <tr key={entry.id}>
         <th scope="row"><time dateTime={entry.time.toISOString()}>{clock.format(entry.time)}</time></th>
         {entry.data === null ? <td colSpan={3} className="sample-missed">{t.missed}</td> :
           [entry.data.cpu, entry.data.memory, entry.data.gpu].map((value, column) =>
@@ -462,12 +462,12 @@ export function ComputerPanel() {
           <h1>{t.settings}</h1>
           {session && <p className="intro">{new URL(session.baseUrl).host}</p>}
           <button type="button" className="transparency-preference" role="switch" aria-checked={solid}
-            disabled={systemSolid} aria-label={t.reduced} onClick={() => {
+            disabled={systemSolid} aria-labelledby="panel-solid-label" onClick={() => {
               const next = !reduceTransparency
               setReduceTransparency(next)
               try { localStorage.setItem('netsight_solid_controls', next ? '1' : '0') } catch { /* optional */ }
             }}>
-            <span>{t.reduced}{systemSolid && <small>{t.follows}</small>}</span><i aria-hidden="true" />
+            <span id="panel-solid-label">{t.reduced}{systemSolid && <small>{t.follows}</small>}</span><i aria-hidden="true" />
           </button>
           {confirm && session ? <>
             <p>{t.confirm}</p>

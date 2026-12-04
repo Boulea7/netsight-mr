@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ComputerPanel } from '../../ComputerPanel'
+import { ComputerPanel, strings } from '../../ComputerPanel'
+import panelCss from '../../styles/computer.css?raw'
 import {
   computerOrigin, DEFAULT_BRIDGE_URL, HostHttpError, pairComputer,
   parseComputerReadings, readComputer, restoreHostSession, withHostSample, type HostSample,
@@ -331,6 +332,42 @@ describe('paired computer', () => {
       expect(screen.getByRole('button', { name: '设置' })).toBeVisible()
       fireEvent.click(screen.getByRole('button', { name: '设置' }))
       expect(screen.getByRole('heading', { name: '设置' })).toBeVisible()
+    })
+  })
+
+  describe('panel hardening (T22)', () => {
+    it('keeps the zh and en string key sets identical', () => {
+      expect(Object.keys(strings.zh).sort()).toEqual(Object.keys(strings.en).sort())
+    })
+
+    it('uses localized CPU/GPU table headers and stable sample row keys', async () => {
+      saveStoredBridgeSession(origin, session.token)
+      vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+      render(<ComputerPanel />)
+      await screen.findByRole('heading', { name: 'Fixture computer' })
+      fireEvent.click(screen.getByRole('button', { name: '最近采样' }))
+      expect(screen.getByRole('columnheader', { name: '处理器' })).toBeInTheDocument()
+      expect(screen.getByRole('columnheader', { name: '内存' })).toBeInTheDocument()
+      expect(screen.getByRole('columnheader', { name: '图形处理器' })).toBeInTheDocument()
+      // The payload yields one data row plus the header row.
+      expect(screen.getAllByRole('row')).toHaveLength(2)
+    })
+
+    it('labels the transparency switch with aria-labelledby rather than an overriding aria-label', () => {
+      vi.stubGlobal('fetch', vi.fn())
+      render(<ComputerPanel />)
+      fireEvent.click(screen.getByRole('button', { name: '设置' }))
+      const toggle = screen.getByRole('switch', { name: '减少透明度' })
+      expect(toggle).toHaveAttribute('aria-labelledby', 'panel-solid-label')
+      expect(toggle).not.toHaveAttribute('aria-label')
+    })
+
+    it('sets 60px hit targets and input borders in the panel stylesheet', () => {
+      const css = panelCss
+      expect(css).toMatch(/button\s*\{[^}]*min-block-size:\s*60px/)
+      expect(css).toMatch(/input\s*\{[^}]*min-height:\s*60px/)
+      expect(css).toMatch(/input\s*\{[^}]*border:\s*1px solid #c6cec8/)
+      expect(css).toMatch(/forced-colors[\s\S]*\.sample-history i\s*\{[^}]*outline:\s*1px solid CanvasText/)
     })
   })
 })
