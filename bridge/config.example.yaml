@@ -12,8 +12,17 @@
 #   - Use environment variable names (auth_token_env) or /api/v1/hubs/* (0600 local store).
 
 server:
-  listen: ":9477"
-  cors_allow_origin: "*"
+  # Secure default: bind loopback only. The PICO panel reaches the bridge through
+  # `adb reverse tcp:9477 tcp:9477` or an SSH reverse tunnel. For direct LAN
+  # pairing with the 6-digit code, set listen to ":9477" or "0.0.0.0:9477"; the
+  # bridge prints a prominent LAN exposure warning and only advertises mDNS then.
+  # An explicit -listen flag always overrides this value.
+  listen: "127.0.0.1:9477"
+  # Comma-separated exact browser origins allowed by CORS (scheme+host+port).
+  # The built-in default when this key is omitted is the local Vite dev/preview
+  # origins below. Use "*" only as an explicit wildcard opt-in. Native clients
+  # (Android Compose, Go) send no Origin and are unaffected by CORS.
+  cors_allow_origin: "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
   telemetry_interval_ms: 1000
   pair_code_ttl_sec: 600
   session_ttl_sec: 604800

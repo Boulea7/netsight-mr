@@ -16,6 +16,15 @@ type Config struct {
 	Devices   []DeviceConfig  `json:"devices"`
 }
 
+// DefaultListenAddr is the secure loopback-only default bind address (T14/M1).
+// LAN exposure requires an explicit -listen or config listen such as ":9477".
+const DefaultListenAddr = "127.0.0.1:9477"
+
+// DefaultCORSAllowOrigins is the built-in whitelist for the local Web panel
+// dev/preview servers. CORS never defaults to "*" (T14/M1); deployments with
+// another browser origin must list it in server.cors_allow_origin.
+const DefaultCORSAllowOrigins = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+
 // ServerConfig controls HTTP, CORS, telemetry cadence, and pairing lifetimes.
 type ServerConfig struct {
 	Listen              string `json:"listen"`
@@ -23,6 +32,27 @@ type ServerConfig struct {
 	TelemetryIntervalMS int    `json:"telemetry_interval_ms"`
 	PairCodeTTLSec      int    `json:"pair_code_ttl_sec"`
 	SessionTTLSec       int    `json:"session_ttl_sec"`
+}
+
+// CORSWildcard reports whether CORS is explicitly configured as "*".
+func (c ServerConfig) CORSWildcard() bool {
+	return strings.TrimSpace(c.CORSAllowOrigin) == "*"
+}
+
+// CORSOriginList returns the comma-separated exact allowed browser origins.
+func (c ServerConfig) CORSOriginList() []string {
+	raw := strings.TrimSpace(c.CORSAllowOrigin)
+	if raw == "" || raw == "*" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if o := strings.TrimSpace(p); o != "" {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // MDNSConfig configures zero-dependency DNS-SD service advertisement.
@@ -136,8 +166,8 @@ var forbiddenShellBinaries = map[string]bool{
 func DefaultLiveConfig() *Config {
 	cfg := &Config{
 		Server: ServerConfig{
-			Listen:              ":9477",
-			CORSAllowOrigin:     "*",
+			Listen:              DefaultListenAddr,
+			CORSAllowOrigin:     DefaultCORSAllowOrigins,
 			TelemetryIntervalMS: 1000,
 			PairCodeTTLSec:      600,
 			SessionTTLSec:       604800, // 7 days for durable headset pairing
@@ -180,11 +210,11 @@ func Parse(data []byte) (*Config, error) {
 
 // ApplyDefaults fills missing server, mDNS, and RAM budget fields with safe defaults.
 func (c *Config) ApplyDefaults() {
-	if c.Server.Listen == "" {
-		c.Server.Listen = ":9477"
+	if strings.TrimSpace(c.Server.Listen) == "" {
+		c.Server.Listen = DefaultListenAddr
 	}
-	if c.Server.CORSAllowOrigin == "" {
-		c.Server.CORSAllowOrigin = "*"
+	if strings.TrimSpace(c.Server.CORSAllowOrigin) == "" {
+		c.Server.CORSAllowOrigin = DefaultCORSAllowOrigins
 	}
 	if c.Server.TelemetryIntervalMS <= 0 {
 		c.Server.TelemetryIntervalMS = 1000

@@ -106,19 +106,29 @@ func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 }
 
 func (s *Server) withCORS(next http.Handler) http.Handler {
-	allowOrigin := "*"
-	if s.deps.Config != nil && s.deps.Config.Server.CORSAllowOrigin != "" {
-		allowOrigin = s.deps.Config.Server.CORSAllowOrigin
+	wildcard := false
+	allowedOrigins := map[string]bool{}
+	if s.deps.Config != nil {
+		if s.deps.Config.Server.CORSWildcard() {
+			wildcard = true
+		} else {
+			for _, origin := range s.deps.Config.Server.CORSOriginList() {
+				allowedOrigins[origin] = true
+			}
+		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if allowOrigin == "*" {
+		switch {
+		case wildcard:
+			// Explicit "cors_allow_origin: *" opt-in only; the default is a whitelist.
 			w.Header().Set("Access-Control-Allow-Origin", "*")
-		} else if origin != "" && origin == allowOrigin {
+		case origin != "" && allowedOrigins[origin]:
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-		} else {
-			w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
+		default:
+			// No ACAO header: cross-origin browser reads are blocked; native clients
+			// and same-origin requests are unaffected.
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
