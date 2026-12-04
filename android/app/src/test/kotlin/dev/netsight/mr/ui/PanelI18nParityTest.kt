@@ -17,8 +17,6 @@ import org.junit.Test
  */
 class PanelI18nParityTest {
 
-    private data class StringEntry(val name: String, val text: String)
-
     private fun locateResDir(): File {
         val userDir = File(System.getProperty("user.dir"))
         val candidates = mutableListOf(
@@ -133,6 +131,7 @@ class PanelI18nParityTest {
         }
         val panelSources = listOf(
             "ui/ComputerPanel.kt",
+            "ui/HeadsetNetworkPanel.kt",
             "ui/PanelController.kt",
             "ui/PanelNavigation.kt",
             "ui/PanelTokens.kt",

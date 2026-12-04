@@ -344,8 +344,10 @@ fun ComputerPanel() {
                 when (screen) {
                     PanelPage.Pair -> {
                         // T31: live inline validation for the manual form, mirroring the Web panel.
-                        val addressInvalid = manual && address.trim().isNotEmpty() && computerOrigin(address) == null
-                        val codeShort = manual && code.isNotEmpty() && code.length < PAIR_CODE_LENGTH
+                        // The pure PairFormIssue rule is the single source shared with PanelPairValidationTest.
+                        val formIssue = pairFormIssue(address, code, manual)
+                        val addressInvalid = formIssue == PairFormIssue.AddressInvalid
+                        val codeShort = formIssue == PairFormIssue.CodeIncomplete
                         val ctaBusy = pairing || ctaProbing
                         val ctaBlocked = manual && !ctaBusy &&
                             !pairCtaEnabled(address, code, manual, ctaBusy)
