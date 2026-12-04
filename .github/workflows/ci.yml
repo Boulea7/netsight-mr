@@ -32,9 +32,11 @@ jobs:
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/netdeck-bridge-darwin-arm64 ./cmd/netdeck-bridge
           CGO_ENABLED=0 GOOS=linux  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/netdeck-bridge-linux-arm64 ./cmd/netdeck-bridge
           CGO_ENABLED=0 GOOS=linux  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/netdeck-bridge-linux-amd64 ./cmd/netdeck-bridge
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -o /tmp/netdeck-bridge-windows-amd64.exe ./cmd/netdeck-bridge
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o /tmp/netdeck-telemetry-windows.test.exe ./internal/telemetry
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -buildvcs=false -o /tmp/netdeck-bridge-windows-amd64.exe ./cmd/netdeck-bridge
           /tmp/netdeck-bridge-linux-amd64 --version
+      - name: Cross-compile Windows telemetry test binary (compile-only; Windows runtime tests run in the T06/T32 device window)
+        working-directory: bridge
+        run: CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o /tmp/netdeck-telemetry-windows.test.exe ./internal/telemetry
 
   web:
     name: WebSpatial Client (typecheck, test, build)
@@ -52,9 +54,13 @@ jobs:
       - name: TypeScript typecheck
         working-directory: web
         run: npm run typecheck
-      - name: Vitest unit and component tests
+      - name: Vitest unit and component tests (JSON report for count reconciliation)
         working-directory: web
-        run: npm test
+        run: |
+          mkdir -p test-results
+          npm test -- --reporter=default --reporter=json --outputFile=test-results/vitest.json
+      - name: Reconcile Web test count and T03 403 panel coverage (T27)
+        run: python3 .github/scripts/test_count_reconcile.py --web-json web/test-results/vitest.json --min-web 32 --require-web-test insufficient_scope
       - name: Vite production build
         working-directory: web
         run: npm run build
@@ -79,11 +85,16 @@ jobs:
       - name: Run unit tests, lintDebug, assembleDebug, and assembleRelease
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --no-daemon
+      - name: Reconcile Android test count and panel suites (T27)
+        run: python3 .github/scripts/test_count_reconcile.py --android-glob 'android/app/build/test-results/testDebugUnitTest/*.xml' --min-android 25 --require-android-class HostMonitor --require-android-class ComputerPanel
       - name: Verify arm64-v8a, 16KB ELF alignment, and PXRC-Package-R1001 icons
         working-directory: android
         run: |
           ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -n1)"
-          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk; do
+          # T11: plain assembleRelease emits app-release-unsigned.apk (no signing
+          # config by default; Vibe Lab cloud signs). The local debug-signed
+          # app-release.apk is only produced with -Pvibelab.localDebugSigning=true.
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
             echo "Checking $apk ..."
             "$ZIPALIGN" -c -P 16 4 "$apk"
           done
@@ -104,7 +115,7 @@ jobs:
 
           for apk in (
               "app/build/outputs/apk/debug/app-debug.apk",
-              "app/build/outputs/apk/release/app-release.apk",
+              "app/build/outputs/apk/release/app-release-unsigned.apk",
           ):
               with zipfile.ZipFile(apk, "r") as zf:
                   sos = [n for n in zf.namelist() if n.endswith(".so")]
@@ -128,12 +139,23 @@ jobs:
           PY
 
   audit:
-    name: Zero-Leak, Skill & Docs Hygiene Audit
+    name: Zero-Leak, IP-Word, Entry Guard, Media OCR & Docs Hygiene Audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Run zero-leak audit
         run: python3 .github/scripts/zero_leak_audit.py
+      - name: Run IP-derived brand word audit (T08/T27)
+        run: python3 .github/scripts/ip_word_audit.py
+      - name: Verify packaging entry is ComputerPanel (T07 route-B guard, T27)
+        run: python3 .github/scripts/entry_guard.py
+      - name: Run media OCR/PII visual gate (F acceptance script when present)
+        run: |
+          if [ -f acceptance/scripts/ocr_media_audit.py ]; then
+            python3 acceptance/scripts/ocr_media_audit.py
+          else
+            echo "::notice::acceptance/scripts/ocr_media_audit.py (F/T33) is not present on this branch yet; the OCR visual gate is wired and runs once the F acceptance partition merges."
+          fi
       - name: Validate Agent Skill frontmatter & zero-toy docs hygiene
         run: |
           python3 - <<'PY'

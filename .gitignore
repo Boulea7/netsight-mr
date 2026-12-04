@@ -5,6 +5,10 @@
 .idea/
 .vscode/
 
+# Python cache (CI helper scripts under .github/scripts)
+__pycache__/
+*.py[cod]
+
 # Secrets & local bridge config
 .env
 .env.*
