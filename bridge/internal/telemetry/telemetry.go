@@ -22,14 +22,16 @@ import (
 // HostTelemetry exposes 100% real OS-sampled compute, GPU, thermal, audio, and display telemetry.
 // Unavailable sensors serialize truthfully as null (NEVER fabricated via cpu*0.55 or hardcoded strings).
 type HostTelemetry struct {
-	Hostname          string                    `json:"hostname"`
-	Model             string                    `json:"model,omitempty"`
-	OS                string                    `json:"os"`
-	CPUAvailable      bool                      `json:"cpu_available"`
-	CPUPercent        float64                   `json:"cpu_percent"`
-	LoadAvg1m         float64                   `json:"load_avg_1m"`
-	RAMAvailable      bool                      `json:"ram_available"`
-	RAMPercent        float64                   `json:"ram_percent"`
+	Hostname     string `json:"hostname"`
+	Model        string `json:"model,omitempty"`
+	OS           string `json:"os"`
+	CPUAvailable bool   `json:"cpu_available"`
+	// CPUPercent is null when the CPU counter is unavailable; never a fabricated 0 (T15/M2).
+	CPUPercent   *float64 `json:"cpu_percent"`
+	LoadAvg1m    float64  `json:"load_avg_1m"`
+	RAMAvailable bool     `json:"ram_available"`
+	// RAMPercent is null when memory counters are unavailable; never a fabricated 100 (T15/M2).
+	RAMPercent        *float64                  `json:"ram_percent"`
 	RAMUsedGB         float64                   `json:"ram_used_gb"`
 	RAMTotalGB        float64                   `json:"ram_total_gb"`
 	GPUPercent        *float64                  `json:"gpu_percent"`
@@ -64,6 +66,12 @@ type Envelope struct {
 	Payload   any    `json:"payload"`
 }
 
+// Cache TTLs for host samples and the expensive display enumeration.
+const (
+	hostCacheTTL    = 1500 * time.Millisecond
+	displayCacheTTL = 30 * time.Second
+)
+
 // Collector samples real host telemetry from OS APIs with short TTL caching.
 type Collector struct {
 	engine    *actions.Engine
@@ -72,12 +80,23 @@ type Collector struct {
 	hostname  string
 	hwModel   string
 
+	// mu protects only the cache fields below (cachedHost/lastSample and the
+	// display cache). It is never held across the sampling fan-out (T16/M3).
 	mu            sync.Mutex
 	lastSample    time.Time
 	cachedHost    HostTelemetry
-	cpu           cpuSampler
 	lastDisplayAt time.Time
 	cachedDisplay []adapters.DisplaySummary
+
+	// sampleMu coalesces concurrent cache misses so a single fan-out (including
+	// subprocess probes) serves all waiters.
+	sampleMu sync.Mutex
+
+	cpu cpuSampler
+
+	// sampleFn is the sampling fan-out; tests replace it with a deterministic
+	// fake. Nil means the real sampleRealHost implementation.
+	sampleFn func(now time.Time, displays []adapters.DisplaySummary) HostTelemetry
 }
 
 // NewCollector builds a live-only host telemetry collector wired to the Signal Action engine.
@@ -100,47 +119,55 @@ func NewCollector(engine *actions.Engine, nowFn func() time.Time) *Collector {
 }
 
 // SampleHost returns real OS-sampled host metrics (zero synthetic/demo waveforms).
+//
+// Locking model (T16/M3): c.mu guards only the TTL cache read/write and is held
+// for microseconds. The expensive sampling fan-out (seven concurrent probes,
+// including system_profiler with a 1200ms timeout) runs with no Collector lock
+// held. Concurrent cache misses are coalesced by sampleMu plus a double-checked
+// cache, so N simultaneous pollers trigger one fan-out and share its result.
+// lastSample is stamped when sampling completes, so the TTL covers the fresh
+// sample rather than the start of the (possibly slow) probe.
 func (c *Collector) SampleHost() HostTelemetry {
-	now := c.now()
-
-	c.mu.Lock()
-	if !c.lastSample.IsZero() && now.Sub(c.lastSample) < 1500*time.Millisecond {
-		h := c.cachedHost
-		c.mu.Unlock()
+	if h, ok := c.cachedHostIfFresh(c.now()); ok {
 		return h
 	}
-	needDisplays := c.lastDisplayAt.IsZero() || now.Sub(c.lastDisplayAt) > 30*time.Second
-	cachedDisp := c.cachedDisplay
 
+	c.sampleMu.Lock()
+	defer c.sampleMu.Unlock()
+
+	// Another goroutine may have completed the miss while we waited.
+	now := c.now()
+	if h, ok := c.cachedHostIfFresh(now); ok {
+		return h
+	}
+
+	needDisplays, cachedDisp := c.displayCacheSnapshot(now)
 	displays := cachedDisp
 	if needDisplays {
+		// Subprocess enumeration runs outside any Collector lock.
 		if d := sampleDisplays(); len(d) > 0 {
 			displays = d
 		}
 	}
 
-	// Serialize counter reads and cache updates so concurrent clients share one interval.
-	h := c.sampleRealHost(now, displays)
+	sample := c.sampleFn
+	if sample == nil {
+		sample = c.sampleRealHost
+	}
+	h := sample(now, displays)
+
+	completedAt := c.now()
+	c.mu.Lock()
 	c.cachedHost = h
-	c.lastSample = now
+	c.lastSample = completedAt
 	if needDisplays {
 		c.cachedDisplay = displays
-		c.lastDisplayAt = now
+		c.lastDisplayAt = completedAt
 	}
 	c.mu.Unlock()
 
 	if c.engine != nil {
-		metrics := map[string]any{
-			"cpu_percent": h.CPUPercent,
-			"ram_percent": h.RAMPercent,
-			"ram_used_gb": h.RAMUsedGB,
-		}
-		if h.GPUPercent != nil {
-			metrics["gpu_percent"] = *h.GPUPercent
-		}
-		if h.ThermalC != nil {
-			metrics["thermal_c"] = *h.ThermalC
-		}
+		metrics := hostEngineMetrics(h)
 		state := map[string]any{
 			"active_app":    h.ActiveApp,
 			"active_track":  h.ActiveTrack,
@@ -154,6 +181,52 @@ func (c *Collector) SampleHost() HostTelemetry {
 		c.engine.UpdateDeviceState("local-host", "online", state, metrics)
 	}
 	return h
+}
+
+// cachedHostIfFresh returns the cached host when it is within hostCacheTTL.
+func (c *Collector) cachedHostIfFresh(now time.Time) (HostTelemetry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lastSample.IsZero() || now.Sub(c.lastSample) >= hostCacheTTL {
+		return HostTelemetry{}, false
+	}
+	return c.cachedHost, true
+}
+
+// displayCacheSnapshot reports whether display enumeration is due and returns
+// the cached display list under the cache lock.
+func (c *Collector) displayCacheSnapshot(now time.Time) (bool, []adapters.DisplaySummary) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	need := c.lastDisplayAt.IsZero() || now.Sub(c.lastDisplayAt) > displayCacheTTL
+	return need, c.cachedDisplay
+}
+
+// hostEngineMetrics maps a sampled host frame into the engine device metrics map.
+// Unavailable CPU/RAM counters are written as explicit null so /api/v1/devices
+// and WS device nodes never carry a confident 0/100 or a stale previous value
+// (UpdateDeviceState merges maps, so an explicit null overwrites the old number).
+func hostEngineMetrics(h HostTelemetry) map[string]any {
+	metrics := map[string]any{
+		"cpu_available": h.CPUAvailable,
+		"ram_available": h.RAMAvailable,
+		"ram_used_gb":   h.RAMUsedGB,
+		"cpu_percent":   nil,
+		"ram_percent":   nil,
+	}
+	if h.CPUPercent != nil {
+		metrics["cpu_percent"] = *h.CPUPercent
+	}
+	if h.RAMPercent != nil {
+		metrics["ram_percent"] = *h.RAMPercent
+	}
+	if h.GPUPercent != nil {
+		metrics["gpu_percent"] = *h.GPUPercent
+	}
+	if h.ThermalC != nil {
+		metrics["thermal_c"] = *h.ThermalC
+	}
+	return metrics
 }
 
 // Snapshot builds a full live telemetry Payload ready for REST or WebSocket delivery.
@@ -200,14 +273,26 @@ func (c *Collector) sampleRealHost(now time.Time, displays []adapters.DisplaySum
 	}()
 	wg.Wait()
 
+	// Unavailable counters serialize as null rather than a confident 0/100 (T15).
+	var cpuPercent *float64
+	if cpuAvail {
+		v := round1(cpuPct)
+		cpuPercent = &v
+	}
+	var ramPercent *float64
+	if ramAvail {
+		v := round1(ramPct)
+		ramPercent = &v
+	}
+
 	return HostTelemetry{
 		Hostname:          c.hostname,
 		Model:             c.hwModel,
 		OS:                fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		CPUPercent:        round1(cpuPct),
+		CPUPercent:        cpuPercent,
 		CPUAvailable:      cpuAvail,
 		LoadAvg1m:         round1(load1m),
-		RAMPercent:        round1(ramPct),
+		RAMPercent:        ramPercent,
 		RAMAvailable:      ramAvail,
 		RAMUsedGB:         round1(ramUsedGB),
 		RAMTotalGB:        round1(ramTotalGB),

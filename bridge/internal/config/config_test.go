@@ -12,8 +12,15 @@ func TestLoadExampleConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFile(%s) failed: %v", path, err)
 	}
-	if cfg.Server.Listen != ":9477" {
-		t.Fatalf("expected listen :9477, got %q", cfg.Server.Listen)
+	if cfg.Server.Listen != DefaultListenAddr {
+		t.Fatalf("expected example listen %q, got %q", DefaultListenAddr, cfg.Server.Listen)
+	}
+	if cfg.Server.CORSWildcard() {
+		t.Fatal("example config must not opt into CORS wildcard")
+	}
+	origins := cfg.Server.CORSOriginList()
+	if len(origins) != 4 {
+		t.Fatalf("expected 4 loopback dev CORS origins in example, got %+v", origins)
 	}
 	if cfg.MDNS.ServiceType != "_netsight._tcp" {
 		t.Fatalf("expected service_type _netsight._tcp, got %q", cfg.MDNS.ServiceType)

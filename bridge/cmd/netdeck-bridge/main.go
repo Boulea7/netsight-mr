@@ -27,7 +27,9 @@ import (
 
 func main() {
 	var (
-		listenFlag    = flag.String("listen", ":9477", "HTTP/WebSocket listen address")
+		// Default is empty on purpose: flag.Visit distinguishes an explicit
+		// -listen from the unset state so the config file listen is respected.
+		listenFlag    = flag.String("listen", "", "HTTP/WebSocket listen address (default: config server.listen or 127.0.0.1:9477; use :9477/0.0.0.0:9477 for explicit LAN exposure)")
 		configFlag    = flag.String("config", "", "optional path to YAML allowlist config file")
 		stateDirFlag  = flag.String("state-dir", "", "directory for chmod 600 credentials, anchors & sessions (default ~/.config/netsight-bridge)")
 		pairCodeFlag  = flag.String("pair-code", "", "optional explicit 6-digit pairing code (default: random ephemeral code)")
@@ -62,10 +64,17 @@ func main() {
 		cfg = config.DefaultLiveConfig()
 	}
 
-	listenAddr := cfg.Server.Listen
-	if *listenFlag != "" {
-		listenAddr = *listenFlag
-	}
+	// An explicit -listen wins; otherwise the config file value (or the secure
+	// loopback default) is used. The old non-empty flag default silently
+	// overrode config files, which is fixed by flag.Visit detection (T14).
+	listenFlagSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "listen" {
+			listenFlagSet = true
+		}
+	})
+	listenAddr := resolveListenAddr(*listenFlag, listenFlagSet, cfg.Server.Listen)
+	loopbackOnly := isLoopbackListen(listenAddr)
 	telemetryInterval := time.Duration(cfg.Server.TelemetryIntervalMS) * time.Millisecond
 	if *intervalFlag > 0 {
 		telemetryInterval = *intervalFlag
@@ -160,6 +169,15 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Rotate the ephemeral pairing code shortly before its TTL expires so the
+	// displayed code never silently dies while the bridge runs (T17). Rotation
+	// log lines stay masked; the current code is viewable on loopback via
+	// GET /api/v1/pair/code or via the operator's --pair-code value.
+	go pairMgr.RunCodeRotation(ctx, 30*time.Second, 60*time.Second, func(code string, expiresAt time.Time) {
+		log.Printf("Pair Code : rotated to a new ephemeral code (masked %s; valid until %s; view via loopback GET /api/v1/pair/code)",
+			maskPairCode(code), expiresAt.UTC().Format(time.RFC3339))
+	})
 
 	srv := server.New(server.Dependencies{
 		Config:        cfg,
@@ -257,8 +275,23 @@ func main() {
 	}
 	port := extractPort(ln.Addr().String(), 9477)
 
+	if !loopbackOnly {
+		log.Printf("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
+		log.Printf(" SECURITY WARNING: listening on a non-loopback address %s", ln.Addr().String())
+		log.Printf(" The bridge is reachable from the local network; 6-digit pairing codes")
+		log.Printf(" and Bearer sessions are the only gate. CORS: %s", corsSummary(cfg.Server.CORSAllowOrigin))
+		log.Printf(" Prefer the loopback default with adb/SSH reverse tunnel; expose LAN only")
+		log.Printf(" on a trusted network or behind a firewall.")
+		log.Printf("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
+	}
+
 	var mdnsAdv *mdns.Advertiser
-	if *mdnsFlag && cfg.MDNS.Enabled {
+	switch {
+	case !*mdnsFlag || !cfg.MDNS.Enabled:
+		// mDNS disabled by flag or config.
+	case loopbackOnly:
+		log.Printf("mDNS       : skipped (listen %s is loopback-only; DNS-SD multicast is LAN-only)", listenAddr)
+	default:
 		adv, merr := mdns.Start(mdns.ServiceConfig{
 			InstanceName: cfg.MDNS.ServiceName,
 			ServiceType:  cfg.MDNS.ServiceType,
@@ -281,10 +314,16 @@ func main() {
 	code, codeExp := pairMgr.CurrentCode()
 	log.Printf("=======================================================")
 	log.Printf(" NetSight MR — %s v%s (LIVE MULTI-PROTOCOL)", server.ServiceName, server.ServiceVersion)
-	log.Printf(" Listen    : http://%s", ln.Addr().String())
+	log.Printf(" Listen    : http://%s (loopback-only=%v)", ln.Addr().String(), loopbackOnly)
 	log.Printf(" State Dir : %s (0600)", st.Dir())
-	log.Printf(" mDNS      : %s (enabled=%v)", cfg.MDNS.ServiceType, mdnsAdv != nil)
-	log.Printf(" Pair Code : %s (valid until %s)", code, codeExp.UTC().Format(time.RFC3339))
+	log.Printf(" mDNS      : %s (advertising=%v)", cfg.MDNS.ServiceType, mdnsAdv != nil)
+	log.Printf(" CORS      : %s", corsSummary(cfg.Server.CORSAllowOrigin))
+	if pairMgr.FixedCode() {
+		log.Printf(" Pair Code : %s (explicit --pair-code; no expiry; masked in logs)", maskPairCode(code))
+	} else {
+		log.Printf(" Pair Code : %s (valid until %s; auto-rotates before expiry; masked; view via loopback GET /api/v1/pair/code)",
+			maskPairCode(code), codeExp.UTC().Format(time.RFC3339))
+	}
 	log.Printf(" Auto-Pair : loopback 127.0.0.1 / ::1 enabled")
 	log.Printf("=======================================================")
 

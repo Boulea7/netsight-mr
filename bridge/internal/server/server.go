@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -25,8 +24,13 @@ import (
 const (
 	// ServiceName identifies this bridge service in health checks.
 	ServiceName = "netdeck-bridge"
-	// ServiceVersion is the v2 protocol & binary version string.
-	ServiceVersion = "0.2.0"
+	// ServiceVersion is the bridge protocol & binary version string reported by
+	// GET /api/v1/health, the mDNS TXT and `netdeck-bridge --version`. It is
+	// aligned with the Android app versionName in android/app/build.gradle.kts
+	// (E-zone T11 owns Gradle): the 0.3.x line adds the host:read scope and
+	// GET /api/v1/host plus the T01/T13 pairing contract, so older v0.2
+	// clients can distinguish the new protocol surface (T19/M7).
+	ServiceVersion = "0.3.2"
 )
 
 type ctxKeySession struct{}
@@ -53,25 +57,26 @@ type Dependencies struct {
 // Server serves the NetSight MR v2 REST API, live LAN discovery, protocol hubs, spatial anchors,
 // WebSocket telemetry stream, and real video endpoints.
 type Server struct {
-	deps     Dependencies
-	hostname string
-	router   http.Handler
+	deps   Dependencies
+	router http.Handler
 }
 
 // New constructs a configured HTTP/WebSocket handler.
 func New(deps Dependencies) *Server {
-	host, _ := os.Hostname()
-	host = strings.TrimSuffix(strings.TrimSpace(host), ".local")
-	if host == "" {
-		host = "netsight-bridge"
-	}
-	s := &Server{deps: deps, hostname: host}
+	s := &Server{deps: deps}
 	mux := http.NewServeMux()
 
 	// Public endpoints (health + pairing)
 	mux.HandleFunc("/api/v1/health", s.handleHealth)
 	mux.HandleFunc("/api/v1/pair/claim", s.handlePairClaim)
 	mux.HandleFunc("/api/v1/pair/auto", s.handlePairAuto)
+	// Loopback-only local view of the current pairing code (operator retrieval
+	// when startup logs mask the code; T17).
+	mux.HandleFunc("/api/v1/pair/code", s.handlePairCode)
+	// Revoke is authenticated: a client revokes the very Bearer session it presents.
+	mux.HandleFunc("/api/v1/pair/revoke", s.requireAuth("", s.handlePairRevoke))
+	// Ticket minting for header-less media/WS URLs (short-lived, single-use).
+	mux.HandleFunc("/api/v1/pair/ticket", s.requireAuth("", s.handlePairTicket))
 
 	// Authenticated REST, Discovery, Protocol Hubs, Anchors & Video endpoints
 	mux.HandleFunc("/api/v1/host", s.requireAuth(pairing.HostReadScope, s.handleHost))
@@ -84,32 +89,54 @@ func New(deps Dependencies) *Server {
 	mux.HandleFunc("/api/v1/anchors/", s.requireAuth("config:write", s.handleAnchorDelete))
 	mux.HandleFunc("/api/v1/actions/confirm", s.requireAuth("actions:execute", s.handleActionConfirm))
 	mux.HandleFunc("/api/v1/actions/execute", s.requireAuth("actions:execute", s.handleActionExecute))
-	mux.HandleFunc("/stream/", s.requireAuth("stream:read", s.handleMJPEGStream))
-	mux.HandleFunc("/ws/telemetry", s.requireAuth("telemetry:read", s.handleTelemetryWS))
+	// Media/WS endpoints accept Bearer headers or a one-time ?ticket= (never a long-lived ?token=).
+	mux.HandleFunc("/stream/", s.requireStreamAuth("stream:read", s.handleMJPEGStream))
+	mux.HandleFunc("/ws/telemetry", s.requireStreamAuth("telemetry:read", s.handleTelemetryWS))
 
-	s.router = s.withCORS(mux)
+	s.router = s.withSecurityHeaders(s.withCORS(mux))
 	return s
 }
 
-// Handler returns the root http.Handler with CORS enabled.
+// Handler returns the root http.Handler with security headers and CORS enabled.
 func (s *Server) Handler() http.Handler {
 	return s.router
 }
 
+// withSecurityHeaders sets baseline response security headers on every response,
+// including auth failures and WebSocket upgrades (T13/M10).
+func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) withCORS(next http.Handler) http.Handler {
-	allowOrigin := "*"
-	if s.deps.Config != nil && s.deps.Config.Server.CORSAllowOrigin != "" {
-		allowOrigin = s.deps.Config.Server.CORSAllowOrigin
+	wildcard := false
+	allowedOrigins := map[string]bool{}
+	if s.deps.Config != nil {
+		if s.deps.Config.Server.CORSWildcard() {
+			wildcard = true
+		} else {
+			for _, origin := range s.deps.Config.Server.CORSOriginList() {
+				allowedOrigins[origin] = true
+			}
+		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if allowOrigin == "*" {
+		switch {
+		case wildcard:
+			// Explicit "cors_allow_origin: *" opt-in only; the default is a whitelist.
 			w.Header().Set("Access-Control-Allow-Origin", "*")
-		} else if origin != "" && origin == allowOrigin {
+		case origin != "" && allowedOrigins[origin]:
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
-		} else {
-			w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
+		default:
+			// No ACAO header: cross-origin browser reads are blocked; native clients
+			// and same-origin requests are unaffected.
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
@@ -123,10 +150,34 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 	})
 }
 
+// sessionResolver validates whatever credential a route accepts and returns the
+// active session.
+type sessionResolver func(r *http.Request) (*pairing.Session, bool)
+
 func (s *Server) requireAuth(scope string, next http.HandlerFunc) http.HandlerFunc {
+	// Business/JSON APIs accept only the Authorization Bearer header; a long-lived
+	// token in ?token= is rejected (T13).
+	return s.requireCredential(scope, next, func(r *http.Request) (*pairing.Session, bool) {
+		return s.deps.Pairing.ValidateToken(pairing.ExtractToken(r))
+	})
+}
+
+// requireStreamAuth guards WebSocket and media endpoints that cannot set
+// Authorization headers (browser media elements, raw WS URLs). They accept a
+// Bearer header when available, otherwise a short-lived one-time ?ticket=.
+// The legacy long-lived ?token= query parameter is no longer accepted (T13).
+func (s *Server) requireStreamAuth(scope string, next http.HandlerFunc) http.HandlerFunc {
+	return s.requireCredential(scope, next, func(r *http.Request) (*pairing.Session, bool) {
+		if tok := pairing.ExtractToken(r); tok != "" {
+			return s.deps.Pairing.ValidateToken(tok)
+		}
+		return s.deps.Pairing.ConsumeTicket(pairing.ExtractTicket(r))
+	})
+}
+
+func (s *Server) requireCredential(scope string, next http.HandlerFunc, resolve sessionResolver) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tok := pairing.ExtractToken(r)
-		sess, ok := s.deps.Pairing.ValidateToken(tok)
+		sess, ok := resolve(r)
 		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"ok":      false,
@@ -139,9 +190,11 @@ func (s *Server) requireAuth(scope string, next http.HandlerFunc) http.HandlerFu
 		legacyHostRead := scope == pairing.HostReadScope && sess.HasScope("telemetry:read")
 		if scope != "" && !sess.HasScope(scope) && !legacyHostRead {
 			writeJSON(w, http.StatusForbidden, map[string]any{
-				"ok":      false,
-				"error":   "insufficient_scope",
-				"message": "session lacks required scope: " + scope,
+				"ok":             false,
+				"error":          "insufficient_scope",
+				"message":        "session lacks required scope: " + scope,
+				"required_scope": scope,
+				"session_scopes": sess.Scopes,
 			})
 			return
 		}
@@ -161,6 +214,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	total, liveReady, pairingReq, configured := s.deps.Engine.DeviceCounts()
+	// Public health must not disclose the host name or stable bridge id (T13/M10);
+	// the machine name is available only on the authenticated /api/v1/host route.
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":                 "ok",
 		"ok":                     true,
@@ -169,8 +224,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"mode":                   "live",
 		"pair_required":          true,
 		"auto_pair_available":    pairing.IsLoopbackRequest(r) && localPairOrigin(r.Header.Get("Origin")),
-		"bridge_id":              "netsight-" + strings.ToLower(s.hostname),
-		"hostname":               s.hostname,
 		"devices_count":          total,
 		"live_ready_count":       liveReady,
 		"pairing_required_count": pairingReq,
@@ -209,10 +262,23 @@ func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ClientName string `json:"client_name"`
 		Platform   string `json:"platform"`
-		HostOnly   bool   `json:"host_only"`
+		// HostOnly is a pointer so an omitted field defaults to true (fail-closed
+		// panel scope); only an explicit false opts into the legacy full scope set.
+		HostOnly *bool `json:"host_only"`
 	}
-	_ = decodeJSONBody(r, &req)
-	sess, err := s.deps.Pairing.AutoClaimLoopback(req.ClientName, req.Platform, req.HostOnly)
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"ok":      false,
+			"error":   "invalid_json",
+			"message": "request body must be a JSON object with optional client_name, platform and host_only",
+		})
+		return
+	}
+	hostOnly := true
+	if req.HostOnly != nil {
+		hostOnly = *req.HostOnly
+	}
+	sess, err := s.deps.Pairing.AutoClaimLoopback(req.ClientName, req.Platform, hostOnly)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
 			"ok":      false,
@@ -228,6 +294,68 @@ func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request) {
 		"session_id":  sess.ID,
 		"mode":        "live",
 		"auto_paired": true,
+	})
+}
+
+// handlePairRevoke invalidates the Bearer session presented by the client.
+// Revocation is self-service only: a client can never revoke another session by
+// naming a token in the body. Clients call this best-effort before clearing their
+// local pairing state (B3/T01).
+func (s *Server) handlePairRevoke(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	sess := sessionFromContext(r.Context())
+	if sess == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"ok":      false,
+			"error":   "unauthorized",
+			"message": "valid Bearer session token required to revoke",
+		})
+		return
+	}
+	s.deps.Pairing.RevokeToken(sess.Token)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"revoked":    true,
+		"session_id": sess.ID,
+	})
+}
+
+// handlePairTicket mints a short-lived one-time ticket for header-less media and
+// WebSocket URLs. The caller must present a valid Bearer session; the ticket
+// inherits that session's scopes and is consumed by the media/WS auth wrapper.
+func (s *Server) handlePairTicket(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	sess := sessionFromContext(r.Context())
+	if sess == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"ok":      false,
+			"error":   "unauthorized",
+			"message": "valid Bearer session token required to mint a ticket",
+		})
+		return
+	}
+	ticket, err := s.deps.Pairing.IssueTicket(sess)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"ok":      false,
+			"error":   "ticket_failed",
+			"message": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"ticket":      ticket.Token,
+		"session_id":  ticket.SessionID,
+		"expires_at":  ticket.ExpiresAt.UTC().Format(time.RFC3339),
+		"ttl_seconds": int(time.Until(ticket.ExpiresAt).Seconds() + 0.5),
+		"usage":       "append ?ticket=<ticket> to the /ws/telemetry or /stream/<id>.mjpeg URL; single use",
 	})
 }
 
@@ -250,7 +378,7 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	sess, err := s.deps.Pairing.ClaimForPanel(req.Code, req.ClientName, req.Platform, req.HostOnly)
+	sess, err := s.deps.Pairing.ClaimForPanel(req.Code, req.ClientName, req.Platform, req.HostOnly, clientSourceIP(r))
 	if err != nil {
 		status := http.StatusUnauthorized
 		errCode := "invalid_pairing_code"
@@ -274,6 +402,48 @@ func (s *Server) handlePairClaim(w http.ResponseWriter, r *http.Request) {
 		"session_id": sess.ID,
 		"mode":       "live",
 	})
+}
+
+// clientSourceIP returns the direct peer IP for per-source pairing rate limiting.
+// X-Forwarded-For is intentionally not trusted: the supported deployment has no
+// reverse proxy in front of the bridge (T17/M5).
+func clientSourceIP(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		host = h
+	}
+	return strings.TrimSpace(host)
+}
+
+// handlePairCode returns the current 6-digit pairing code to loopback callers
+// only, with the same Origin dual check as loopback auto-pair. It is the local
+// retrieval path when startup logs mask the code (T17).
+func (s *Server) handlePairCode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if !pairing.IsLoopbackRequest(r) || !localPairOrigin(r.Header.Get("Origin")) {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"ok":      false,
+			"error":   "loopback_required",
+			"message": "the pairing code view is restricted to loopback (127.0.0.1 / ::1); LAN clients must read the code from the bridge console or operator",
+		})
+		return
+	}
+	code, expiresAt := s.deps.Pairing.CurrentCode()
+	resp := map[string]any{
+		"ok":    true,
+		"code":  code,
+		"fixed": s.deps.Pairing.FixedCode(),
+	}
+	if !expiresAt.IsZero() {
+		resp["expires_at"] = expiresAt.UTC().Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleHost exposes system readings without disclosing nearby devices, active windows or media.
@@ -391,7 +561,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 
 	if strings.HasSuffix(sub, "/snapshot.jpg") {
 		deviceID := strings.TrimSuffix(sub, "/snapshot.jpg")
-		s.requireAuth("stream:read", func(w http.ResponseWriter, r *http.Request) {
+		s.requireStreamAuth("stream:read", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {
 				writeMethodNotAllowed(w, http.MethodGet)
 				return

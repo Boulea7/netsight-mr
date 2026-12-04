@@ -140,7 +140,7 @@ func newTestHarness(t *testing.T) *testHarness {
 func TestHealthLiveOnlyLoopbackAutoPairAndCORS(t *testing.T) {
 	h := newTestHarness(t)
 
-	// 1. GET /api/v1/health must report live mode, version 0.2.0, auto_pair_available=true on loopback, NEVER demo_pair_code!
+	// 1. GET /api/v1/health must report live mode, the aligned ServiceVersion (0.3.2, T19), auto_pair_available=true on loopback, NEVER demo_pair_code!
 	resp, err := http.Get(h.ts.URL + "/api/v1/health")
 	if err != nil {
 		t.Fatalf("GET health failed: %v", err)
@@ -157,7 +157,8 @@ func TestHealthLiveOnlyLoopbackAutoPairAndCORS(t *testing.T) {
 		t.Fatalf("SECURITY VIOLATION: health exposed demo_pair_code")
 	}
 
-	// 2. POST /api/v1/pair/auto succeeds over loopback 127.0.0.1
+	// 2. POST /api/v1/pair/auto succeeds over loopback 127.0.0.1.
+	// T01 contract: omitting host_only now defaults to the fail-closed host:read panel scope.
 	autoResp := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{
 		"client_name": "PICO Space Pro",
 		"platform":    "pico-os-6",
@@ -172,8 +173,36 @@ func TestHealthLiveOnlyLoopbackAutoPairAndCORS(t *testing.T) {
 	}
 	_ = json.NewDecoder(autoResp.Body).Decode(&autoClaimed)
 	_ = autoResp.Body.Close()
-	if autoClaimed.Token == "" || !autoClaimed.AutoPaired || len(autoClaimed.Scopes) != 4 {
-		t.Fatalf("unexpected auto-pair response: %+v", autoClaimed)
+	if autoClaimed.Token == "" || !autoClaimed.AutoPaired || len(autoClaimed.Scopes) != 1 ||
+		autoClaimed.Scopes[0] != pairing.HostReadScope {
+		t.Fatalf("auto-pair without host_only must default to host:read only, got %+v", autoClaimed)
+	}
+
+	// Explicit host_only:false still grants the legacy full scope set for the old shell.
+	fullAutoResp := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{
+		"client_name": "Legacy Shell",
+		"platform":    "webspatial",
+		"host_only":   false,
+	})
+	var fullAuto struct {
+		Scopes []string `json:"scopes"`
+	}
+	if fullAutoResp.StatusCode != http.StatusOK || json.NewDecoder(fullAutoResp.Body).Decode(&fullAuto) != nil {
+		t.Fatalf("explicit host_only:false auto-pair failed: %d", fullAutoResp.StatusCode)
+	}
+	_ = fullAutoResp.Body.Close()
+	if len(fullAuto.Scopes) != 4 {
+		t.Fatalf("explicit host_only:false must keep the four legacy scopes, got %+v", fullAuto.Scopes)
+	}
+
+	// Malformed auto-pair JSON must be rejected with 400 instead of issuing a default session.
+	badAuto, err := http.Post(h.ts.URL+"/api/v1/pair/auto", "application/json", strings.NewReader(`{"client_name":"broken",`))
+	if err != nil {
+		t.Fatalf("malformed auto-pair POST failed: %v", err)
+	}
+	_ = badAuto.Body.Close()
+	if badAuto.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed auto-pair JSON: want 400, got %d", badAuto.StatusCode)
 	}
 
 	// 3. POST /api/v1/pair/auto MUST reject non-loopback RemoteAddr with 403 loopback_required!
@@ -330,16 +359,21 @@ func TestSecurityBoundaryTier3ConfirmAnchorsAndHubs(t *testing.T) {
 func TestWebSocketTelemetryAndRealMJPEGEndToEnd(t *testing.T) {
 	h := newTestHarness(t)
 
-	// Pair via loopback auto-pair
-	pairResp := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{"client_name": "test"})
+	// Pair via loopback auto-pair. This legacy multi-protocol E2E exercises WS,
+	// actions and MJPEG, so it explicitly opts into the full legacy scope set.
+	pairResp := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{
+		"client_name": "test",
+		"host_only":   false,
+	})
 	var claimed struct {
 		Token string `json:"token"`
 	}
 	_ = json.NewDecoder(pairResp.Body).Decode(&claimed)
 	_ = pairResp.Body.Close()
 
-	// Connect WebSocket
-	wsURL := "ws" + strings.TrimPrefix(h.ts.URL, "http") + "/ws/telemetry?token=" + claimed.Token
+	// Connect WebSocket with a short-lived one-time ticket (long-lived ?token= is rejected).
+	wsTicket := mintTicket(t, h, claimed.Token)
+	wsURL := "ws" + strings.TrimPrefix(h.ts.URL, "http") + "/ws/telemetry?ticket=" + wsTicket
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ws, err := DialWS(ctx, wsURL, nil)
@@ -388,7 +422,8 @@ func TestWebSocketTelemetryAndRealMJPEGEndToEnd(t *testing.T) {
 	}
 
 	// Device without video source returns honest 404 JSON (ZERO procedural fake JPEGs)
-	noVidResp, err := http.Get(h.ts.URL + "/api/v1/devices/plug-1/snapshot.jpg?token=" + claimed.Token)
+	snapshotTicket := mintTicket(t, h, claimed.Token)
+	noVidResp, err := http.Get(h.ts.URL + "/api/v1/devices/plug-1/snapshot.jpg?ticket=" + snapshotTicket)
 	if err != nil {
 		t.Fatalf("GET non-video snapshot failed: %v", err)
 	}
@@ -421,7 +456,8 @@ func TestWebSocketTelemetryAndRealMJPEGEndToEnd(t *testing.T) {
 	defer upSrv.Close()
 
 	_ = h.stream.RegisterSource("plug-1", stream.SourceConfig{StreamURL: upSrv.URL})
-	mjpegResp, err := http.Get(h.ts.URL + "/stream/plug-1.mjpeg?token=" + claimed.Token + "&fps=30&max_frames=2")
+	mjpegTicket := mintTicket(t, h, claimed.Token)
+	mjpegResp, err := http.Get(h.ts.URL + "/stream/plug-1.mjpeg?ticket=" + mjpegTicket + "&fps=30&max_frames=2")
 	if err != nil {
 		t.Fatalf("GET MJPEG failed: %v", err)
 	}
@@ -471,6 +507,29 @@ func postJSON(t *testing.T, url, bearer string, body any) *http.Response {
 		t.Fatalf("POST %s failed: %v", url, err)
 	}
 	return resp
+}
+
+// mintTicket asks the bridge for a short-lived one-time media/WS ticket.
+func mintTicket(t *testing.T, h *testHarness, bearer string) string {
+	t.Helper()
+	resp := postJSON(t, h.ts.URL+"/api/v1/pair/ticket", bearer, map[string]any{})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("mint ticket: want 200, got %d (%s)", resp.StatusCode, string(raw))
+	}
+	var ticket struct {
+		Ticket     string `json:"ticket"`
+		TTLSeconds int    `json:"ttl_seconds"`
+		ExpiresAt  string `json:"expires_at"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&ticket); err != nil {
+		t.Fatalf("decode ticket: %v", err)
+	}
+	if ticket.Ticket == "" || ticket.TTLSeconds <= 0 {
+		t.Fatalf("invalid ticket response: %+v", ticket)
+	}
+	return ticket.Ticket
 }
 
 func TestPairedHostPanelScopeAndResponse(t *testing.T) {

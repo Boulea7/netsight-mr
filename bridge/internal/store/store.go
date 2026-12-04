@@ -148,7 +148,16 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create state dir %q: %w", dir, err)
 	}
-	_ = os.Chmod(dir, 0o700)
+	// Platform-specific protection: 0700 mode bits on POSIX, a protected
+	// current-user-only DACL on Windows (T18/M10).
+	if err := protectStateDir(dir); err != nil {
+		return nil, err
+	}
+	// Tighten files written by older builds or inherited from a profile
+	// directory before loading them.
+	if err := protectExistingStateFiles(dir); err != nil {
+		return nil, err
+	}
 
 	s := &Store{
 		dir:      dir,
@@ -540,5 +549,27 @@ func writeJSONFileAtomic(path string, v any, mode os.FileMode) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	return os.Chmod(path, mode)
+	// POSIX: enforce the 0600 mode. Windows: apply the user-only DACL
+	// (os.Chmod alone only toggles the read-only bit there; T18).
+	return protectStateFile(path, mode)
+}
+
+// protectExistingStateFiles re-applies the platform owner-only protection to
+// every regular file directly inside the state directory. This covers state
+// files created by older bridge versions and files whose permissions were
+// inherited from a user profile or a synced folder.
+func protectExistingStateFiles(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read state dir %q: %w", dir, err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if err := protectStateFile(filepath.Join(dir, entry.Name()), 0o600); err != nil {
+			return fmt.Errorf("protect state file %q: %w", entry.Name(), err)
+		}
+	}
+	return nil
 }

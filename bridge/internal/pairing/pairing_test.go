@@ -3,6 +3,7 @@ package pairing
 import (
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,15 +97,79 @@ func TestPairingClaimValidationExpiryAndRateLimit(t *testing.T) {
 	}
 }
 
-func TestExtractTokenHeaderAndQuery(t *testing.T) {
+func TestExtractTokenHeaderOnlyAndTicket(t *testing.T) {
+	// Bearer header is the only accepted long-lived token source (T13).
 	req1 := httptest.NewRequest("GET", "/api/v1/devices?token=querytok", nil)
 	req1.Header.Set("Authorization", "Bearer headertok")
 	if got := ExtractToken(req1); got != "headertok" {
-		t.Fatalf("header must take precedence over query, got %q", got)
+		t.Fatalf("header token must be extracted, got %q", got)
 	}
 
-	req2 := httptest.NewRequest("GET", "/ws/telemetry?token=querytok", nil)
-	if got := ExtractToken(req2); got != "querytok" {
-		t.Fatalf("expected query token fallback, got %q", got)
+	// A ?token= query parameter is no longer accepted as a session token.
+	req2 := httptest.NewRequest("GET", "/api/v1/host?token=querytok", nil)
+	if got := ExtractToken(req2); got != "" {
+		t.Fatalf("query token must be ignored by ExtractToken, got %q", got)
+	}
+
+	// Media/WS URLs carry the short-lived ticket in ?ticket=.
+	req3 := httptest.NewRequest("GET", "/ws/telemetry?ticket=tkt_abc", nil)
+	if got := ExtractTicket(req3); got != "tkt_abc" {
+		t.Fatalf("expected ticket extraction, got %q", got)
+	}
+	if got := ExtractTicket(httptest.NewRequest("GET", "/ws/telemetry", nil)); got != "" {
+		t.Fatalf("missing ticket must yield empty string, got %q", got)
+	}
+}
+
+func TestTicketIssueConsumeOneTimeAndExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	mgr, err := NewManager(Options{
+		FixedCode: "482910",
+		TicketTTL: 60 * time.Second,
+		Now:       clock,
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	sess, err := mgr.Claim("482910", "media-client", "android")
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+
+	tk, err := mgr.IssueTicket(sess)
+	if err != nil {
+		t.Fatalf("IssueTicket: %v", err)
+	}
+	if tk.Token == "" || !strings.HasPrefix(tk.Token, "tkt_") || !tk.ExpiresAt.Equal(now.Add(60*time.Second)) {
+		t.Fatalf("unexpected ticket: %+v", tk)
+	}
+
+	got, ok := mgr.ConsumeTicket(tk.Token)
+	if !ok || got.ID != sess.ID {
+		t.Fatalf("first ticket consumption must return the bound session")
+	}
+	if _, ok := mgr.ConsumeTicket(tk.Token); ok {
+		t.Fatal("ticket must be single-use")
+	}
+
+	// Expired ticket is rejected.
+	tk2, err := mgr.IssueTicket(sess)
+	if err != nil {
+		t.Fatalf("IssueTicket#2: %v", err)
+	}
+	now = now.Add(61 * time.Second)
+	if _, ok := mgr.ConsumeTicket(tk2.Token); ok {
+		t.Fatal("expired ticket must not authenticate")
+	}
+
+	// Ticket bound to a revoked session is rejected even inside its TTL.
+	tk3, err := mgr.IssueTicket(sess)
+	if err != nil {
+		t.Fatalf("IssueTicket#3: %v", err)
+	}
+	mgr.RevokeToken(sess.Token)
+	if _, ok := mgr.ConsumeTicket(tk3.Token); ok {
+		t.Fatal("ticket for a revoked session must not authenticate")
 	}
 }
