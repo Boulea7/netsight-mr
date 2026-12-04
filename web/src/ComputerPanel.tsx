@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import {
   computerOrigin, DEFAULT_BRIDGE_URL, forgetHostSession, HostHttpError, HostScopeMismatchError,
-  makeHostSample, pairComputer, readComputer, rememberHostSession, restoreHostSession,
+  makeHostSample, pairComputer, probeCompanion, readComputer, rememberHostSession, restoreHostSession,
   revokeHostSession, withHostSample, type HostSample, type HostSession,
 } from './bridge/host'
 
@@ -124,6 +124,67 @@ function SampleHistory({ history, language, onBack }: { history: HostSample[]; l
   </section>
 }
 
+// T05 first-run channel guidance. The commands must stay in sync with
+// docs/PROTOCOL.md and README tunnel sections (owned by E/T26).
+const TUNNEL_COMMANDS: { labelKey: Message; command: string }[] = [
+  { labelKey: 'commandTunnel', command: 'spacepro netdeck tunnel --port 9477' },
+  { labelKey: 'commandAdb', command: 'adb reverse tcp:9477 tcp:9477' },
+  { labelKey: 'commandSsh', command: 'ssh -N -R 9477:127.0.0.1:9477 spacepro' },
+]
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch { /* fall back to the legacy selection path */ }
+  try {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    const ok = document.execCommand('copy')
+    area.remove()
+    return ok
+  } catch { return false }
+}
+
+function CopyCommand({ label, command, copyLabel, copiedLabel }: {
+  label: string; command: string; copyLabel: string; copiedLabel: string
+}) {
+  const [copied, setCopied] = useState(false)
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (resetTimer.current) clearTimeout(resetTimer.current) }, [])
+  return <div className="command-row">
+    <span className="command-label">{label}</span>
+    <code>{command}</code>
+    <button type="button" className="copy-button" title={command} onClick={async () => {
+      if (await copyText(command)) {
+        setCopied(true)
+        if (resetTimer.current) clearTimeout(resetTimer.current)
+        resetTimer.current = setTimeout(() => setCopied(false), 1600)
+      }
+    }}>{copied ? copiedLabel : copyLabel}</button>
+  </div>
+}
+
+function ConnectionHelp({ language }: { language: Language }) {
+  const t = strings[language]
+  return <div className="connection-help">
+    <p className="help-intro">{t.channelHint}</p>
+    <div className="command-list">
+      {TUNNEL_COMMANDS.map(item => (
+        <CopyCommand key={item.command} label={t[item.labelKey]} command={item.command}
+          copyLabel={t.copy} copiedLabel={t.copied} />
+      ))}
+    </div>
+  </div>
+}
+
 export function ComputerPanel() {
   const [language, setLanguage] = useState<Language>(savedLanguage)
   const t = strings[language]
@@ -147,6 +208,8 @@ export function ComputerPanel() {
   // session Pair→Settings; root Pair/Home have no web back destination).
   const [settingsReturn, setSettingsReturn] = useState<Page>('home')
   const [pairReturn, setPairReturn] = useState<Page>('settings')
+  const [showHelp, setShowHelp] = useState(false)
+  const [channelMissing, setChannelMissing] = useState(false)
   const [history, setHistory] = useState<HostSample[]>([])
   const sample = history.find(entry => entry.data !== null)
   const [offline, setOffline] = useState(false)
@@ -166,7 +229,7 @@ export function ComputerPanel() {
 
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en'
-    document.title = 'NetSight · ' + (visible === 'home' ? t.home : visible === 'pair' ? t.link : visible === 'history' ? t.history : t.options)
+    document.title = 'NetSight · ' + (visible === 'home' ? t.home : visible === 'pair' ? t.link : visible === 'history' ? t.history : t.settings)
     try { localStorage.setItem('netsight_locale', language === 'zh' ? 'zh-CN' : 'en-US') } catch { /* optional */ }
   }, [language, visible, t])
 
@@ -267,6 +330,16 @@ export function ComputerPanel() {
     setBusy(true)
     setFormError(null)
     try {
+      // T05: probe the channel before the pairing CTA (1.8s cap). A missing
+      // channel gets the dedicated tunnel guidance instead of a generic error.
+      const reachable = await probeCompanion(origin, 1_800, controller.signal)
+      if (controller.signal.aborted) return
+      if (!reachable) {
+        setChannelMissing(true)
+        setShowHelp(true)
+        return
+      }
+      setChannelMissing(false)
       const paired = await pairComputer(origin, manual ? code : null, controller.signal)
       if (controller.signal.aborted) return
       rememberHostSession(paired)
@@ -304,7 +377,7 @@ export function ComputerPanel() {
             setSettingsReturn(visible === 'history' ? 'history' : visible === 'pair' ? 'pair' : 'home')
             setPage('settings')
           }}>
-            <img src="/lucide/settings-2.svg" alt="" width="18" height="18" />{t.options}
+            <img src="/lucide/settings-2.svg" alt="" width="18" height="18" />{t.settings}
           </button>}
           {button(language === 'zh' ? 'English' : '简体中文', () => setLanguage(language === 'zh' ? 'en' : 'zh'))}
         </nav>
@@ -329,6 +402,18 @@ export function ComputerPanel() {
               </div>
               {session && <button type="button" onClick={() => { setCode(''); setPage('settings') }} disabled={busy}>{t.cancel}</button>}
             </form>
+            {!session && <ol className="connect-steps">
+              <li>{t.step1}</li>
+              <li>{t.step2}</li>
+              <li>{t.step3}</li>
+            </ol>}
+            {channelMissing && <div className="channel-card" role="alert">
+              <p className="channel-title">{t.channelMissing}</p>
+              <ConnectionHelp language={language} />
+            </div>}
+            {!channelMissing && <button type="button" className="help-toggle" aria-expanded={showHelp}
+              onClick={() => setShowHelp(value => !value)}>{t.howToConnect}</button>}
+            {showHelp && !channelMissing && <ConnectionHelp language={language} />}
           </section>
         )}
         {visible === 'home' && (
@@ -374,7 +459,7 @@ export function ComputerPanel() {
         )}
         {visible === 'history' && <SampleHistory history={history} language={language} onBack={() => setPage('home')} />}
         {visible === 'settings' && <section>
-          <h1>{t.options}</h1>
+          <h1>{t.settings}</h1>
           {session && <p className="intro">{new URL(session.baseUrl).host}</p>}
           <button type="button" className="transparency-preference" role="switch" aria-checked={solid}
             disabled={systemSolid} aria-label={t.reduced} onClick={() => {

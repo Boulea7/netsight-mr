@@ -135,10 +135,25 @@ describe('revoke and health probe (T03/T05 seams)', () => {
     await expect(probeCompanion('127.0.0.1:9477', 50)).resolves.toBe(false)
   })
 
-  it('keeps the strict origin rules for explicit schemes', () => {
+  it('applies the T05 scheme table: bare loopback -> http, bare remote -> https, explicit schemes kept', () => {
     expect(computerOrigin(origin)).toBe(origin)
     expect(computerOrigin('https://my-computer.example')).toBe(origin)
+    // Bare loopback hosts and ports get plain http (the reverse-tunnel path).
+    expect(computerOrigin('127.0.0.1:9477')).toBe('http://127.0.0.1:9477')
+    expect(computerOrigin('127.0.0.1')).toBe('http://127.0.0.1')
+    expect(computerOrigin('localhost:9477')).toBe('http://localhost:9477')
+    expect(computerOrigin('localhost')).toBe('http://localhost')
+    expect(computerOrigin('[::1]:9477')).toBe('http://[::1]:9477')
     expect(computerOrigin('http://127.0.0.1:9477')).toBe('http://127.0.0.1:9477')
+    // Bare remote hosts default to https and preserve ports.
+    expect(computerOrigin('companion-lan.local')).toBe('https://companion-lan.local')
+    expect(computerOrigin('pc.example:9477')).toBe('https://pc.example:9477')
+    expect(computerOrigin('https://pc.example:8443')).toBe('https://pc.example:8443')
+    // Explicit plaintext to a non-loopback origin stays rejected (secure default).
     expect(computerOrigin('http://my-computer.example')).toBeNull()
+    // Paths, queries and credentials are never accepted as an origin.
+    expect(computerOrigin(origin + '/other')).toBeNull()
+    expect(computerOrigin(origin + '?token=x')).toBeNull()
+    expect(computerOrigin('https://user@my-computer.example')).toBeNull()
   })
 })

@@ -69,11 +69,33 @@ export function sessionScopeVerdict(session: HostSession): ScopeVerdict {
   return classifyScopes(session.scopes).verdict
 }
 
+function bareAuthorityHost(input: string): string {
+  const authority = input.split(/[/?#]/)[0]
+  if (authority.startsWith('[')) {
+    const end = authority.indexOf(']')
+    return end > 0 ? authority.slice(1, end) : authority
+  }
+  return authority.split(':')[0]
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  return host === 'localhost' || host === '::1' || host === '127.0.0.1' || host.startsWith('127.')
+}
+
 export function computerOrigin(input: string): string | null {
   try {
-    const url = new URL(input.includes('://') ? input.trim() : 'https://' + input.trim())
+    const trimmed = input.trim()
+    // T05 scheme table: a bare loopback address gets http (the adb/ssh reverse
+    // tunnel path); every other bare host gets https. Explicit schemes are kept,
+    // but plaintext http is only accepted for loopback origins.
+    const withScheme = trimmed.includes('://')
+      ? trimmed
+      : (isLoopbackHostname(bareAuthorityHost(trimmed)) ? 'http://' + trimmed : 'https://' + trimmed)
+    const url = new URL(withScheme)
     if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null
-    const local = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
+    const local = isLoopbackHostname(url.hostname.replace(/^\[|\]$/g, '')) ||
+      ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) return null
     return url.origin
   } catch { return null }
