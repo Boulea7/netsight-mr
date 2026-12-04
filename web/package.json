@@ -1,7 +1,7 @@
 {
   "name": "netsight-mr-web",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.2",
   "type": "module",
   "description": "A shared-space status panel for your paired computer",
   "scripts": {
