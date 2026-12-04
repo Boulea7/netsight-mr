@@ -371,8 +371,9 @@ func TestWebSocketTelemetryAndRealMJPEGEndToEnd(t *testing.T) {
 	_ = json.NewDecoder(pairResp.Body).Decode(&claimed)
 	_ = pairResp.Body.Close()
 
-	// Connect WebSocket
-	wsURL := "ws" + strings.TrimPrefix(h.ts.URL, "http") + "/ws/telemetry?token=" + claimed.Token
+	// Connect WebSocket with a short-lived one-time ticket (long-lived ?token= is rejected).
+	wsTicket := mintTicket(t, h, claimed.Token)
+	wsURL := "ws" + strings.TrimPrefix(h.ts.URL, "http") + "/ws/telemetry?ticket=" + wsTicket
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ws, err := DialWS(ctx, wsURL, nil)
@@ -421,7 +422,8 @@ func TestWebSocketTelemetryAndRealMJPEGEndToEnd(t *testing.T) {
 	}
 
 	// Device without video source returns honest 404 JSON (ZERO procedural fake JPEGs)
-	noVidResp, err := http.Get(h.ts.URL + "/api/v1/devices/plug-1/snapshot.jpg?token=" + claimed.Token)
+	snapshotTicket := mintTicket(t, h, claimed.Token)
+	noVidResp, err := http.Get(h.ts.URL + "/api/v1/devices/plug-1/snapshot.jpg?ticket=" + snapshotTicket)
 	if err != nil {
 		t.Fatalf("GET non-video snapshot failed: %v", err)
 	}
@@ -454,7 +456,8 @@ func TestWebSocketTelemetryAndRealMJPEGEndToEnd(t *testing.T) {
 	defer upSrv.Close()
 
 	_ = h.stream.RegisterSource("plug-1", stream.SourceConfig{StreamURL: upSrv.URL})
-	mjpegResp, err := http.Get(h.ts.URL + "/stream/plug-1.mjpeg?token=" + claimed.Token + "&fps=30&max_frames=2")
+	mjpegTicket := mintTicket(t, h, claimed.Token)
+	mjpegResp, err := http.Get(h.ts.URL + "/stream/plug-1.mjpeg?ticket=" + mjpegTicket + "&fps=30&max_frames=2")
 	if err != nil {
 		t.Fatalf("GET MJPEG failed: %v", err)
 	}
@@ -504,6 +507,29 @@ func postJSON(t *testing.T, url, bearer string, body any) *http.Response {
 		t.Fatalf("POST %s failed: %v", url, err)
 	}
 	return resp
+}
+
+// mintTicket asks the bridge for a short-lived one-time media/WS ticket.
+func mintTicket(t *testing.T, h *testHarness, bearer string) string {
+	t.Helper()
+	resp := postJSON(t, h.ts.URL+"/api/v1/pair/ticket", bearer, map[string]any{})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("mint ticket: want 200, got %d (%s)", resp.StatusCode, string(raw))
+	}
+	var ticket struct {
+		Ticket     string `json:"ticket"`
+		TTLSeconds int    `json:"ttl_seconds"`
+		ExpiresAt  string `json:"expires_at"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&ticket); err != nil {
+		t.Fatalf("decode ticket: %v", err)
+	}
+	if ticket.Ticket == "" || ticket.TTLSeconds <= 0 {
+		t.Fatalf("invalid ticket response: %+v", ticket)
+	}
+	return ticket.Ticket
 }
 
 func TestPairedHostPanelScopeAndResponse(t *testing.T) {

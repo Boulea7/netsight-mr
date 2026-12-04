@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -53,19 +52,13 @@ type Dependencies struct {
 // Server serves the NetSight MR v2 REST API, live LAN discovery, protocol hubs, spatial anchors,
 // WebSocket telemetry stream, and real video endpoints.
 type Server struct {
-	deps     Dependencies
-	hostname string
-	router   http.Handler
+	deps   Dependencies
+	router http.Handler
 }
 
 // New constructs a configured HTTP/WebSocket handler.
 func New(deps Dependencies) *Server {
-	host, _ := os.Hostname()
-	host = strings.TrimSuffix(strings.TrimSpace(host), ".local")
-	if host == "" {
-		host = "netsight-bridge"
-	}
-	s := &Server{deps: deps, hostname: host}
+	s := &Server{deps: deps}
 	mux := http.NewServeMux()
 
 	// Public endpoints (health + pairing)
@@ -74,6 +67,8 @@ func New(deps Dependencies) *Server {
 	mux.HandleFunc("/api/v1/pair/auto", s.handlePairAuto)
 	// Revoke is authenticated: a client revokes the very Bearer session it presents.
 	mux.HandleFunc("/api/v1/pair/revoke", s.requireAuth("", s.handlePairRevoke))
+	// Ticket minting for header-less media/WS URLs (short-lived, single-use).
+	mux.HandleFunc("/api/v1/pair/ticket", s.requireAuth("", s.handlePairTicket))
 
 	// Authenticated REST, Discovery, Protocol Hubs, Anchors & Video endpoints
 	mux.HandleFunc("/api/v1/host", s.requireAuth(pairing.HostReadScope, s.handleHost))
@@ -86,16 +81,28 @@ func New(deps Dependencies) *Server {
 	mux.HandleFunc("/api/v1/anchors/", s.requireAuth("config:write", s.handleAnchorDelete))
 	mux.HandleFunc("/api/v1/actions/confirm", s.requireAuth("actions:execute", s.handleActionConfirm))
 	mux.HandleFunc("/api/v1/actions/execute", s.requireAuth("actions:execute", s.handleActionExecute))
-	mux.HandleFunc("/stream/", s.requireAuth("stream:read", s.handleMJPEGStream))
-	mux.HandleFunc("/ws/telemetry", s.requireAuth("telemetry:read", s.handleTelemetryWS))
+	// Media/WS endpoints accept Bearer headers or a one-time ?ticket= (never a long-lived ?token=).
+	mux.HandleFunc("/stream/", s.requireStreamAuth("stream:read", s.handleMJPEGStream))
+	mux.HandleFunc("/ws/telemetry", s.requireStreamAuth("telemetry:read", s.handleTelemetryWS))
 
-	s.router = s.withCORS(mux)
+	s.router = s.withSecurityHeaders(s.withCORS(mux))
 	return s
 }
 
-// Handler returns the root http.Handler with CORS enabled.
+// Handler returns the root http.Handler with security headers and CORS enabled.
 func (s *Server) Handler() http.Handler {
 	return s.router
+}
+
+// withSecurityHeaders sets baseline response security headers on every response,
+// including auth failures and WebSocket upgrades (T13/M10).
+func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) withCORS(next http.Handler) http.Handler {
@@ -125,10 +132,34 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 	})
 }
 
+// sessionResolver validates whatever credential a route accepts and returns the
+// active session.
+type sessionResolver func(r *http.Request) (*pairing.Session, bool)
+
 func (s *Server) requireAuth(scope string, next http.HandlerFunc) http.HandlerFunc {
+	// Business/JSON APIs accept only the Authorization Bearer header; a long-lived
+	// token in ?token= is rejected (T13).
+	return s.requireCredential(scope, next, func(r *http.Request) (*pairing.Session, bool) {
+		return s.deps.Pairing.ValidateToken(pairing.ExtractToken(r))
+	})
+}
+
+// requireStreamAuth guards WebSocket and media endpoints that cannot set
+// Authorization headers (browser media elements, raw WS URLs). They accept a
+// Bearer header when available, otherwise a short-lived one-time ?ticket=.
+// The legacy long-lived ?token= query parameter is no longer accepted (T13).
+func (s *Server) requireStreamAuth(scope string, next http.HandlerFunc) http.HandlerFunc {
+	return s.requireCredential(scope, next, func(r *http.Request) (*pairing.Session, bool) {
+		if tok := pairing.ExtractToken(r); tok != "" {
+			return s.deps.Pairing.ValidateToken(tok)
+		}
+		return s.deps.Pairing.ConsumeTicket(pairing.ExtractTicket(r))
+	})
+}
+
+func (s *Server) requireCredential(scope string, next http.HandlerFunc, resolve sessionResolver) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tok := pairing.ExtractToken(r)
-		sess, ok := s.deps.Pairing.ValidateToken(tok)
+		sess, ok := resolve(r)
 		if !ok {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"ok":      false,
@@ -165,6 +196,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	total, liveReady, pairingReq, configured := s.deps.Engine.DeviceCounts()
+	// Public health must not disclose the host name or stable bridge id (T13/M10);
+	// the machine name is available only on the authenticated /api/v1/host route.
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":                 "ok",
 		"ok":                     true,
@@ -173,8 +206,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"mode":                   "live",
 		"pair_required":          true,
 		"auto_pair_available":    pairing.IsLoopbackRequest(r) && localPairOrigin(r.Header.Get("Origin")),
-		"bridge_id":              "netsight-" + strings.ToLower(s.hostname),
-		"hostname":               s.hostname,
 		"devices_count":          total,
 		"live_ready_count":       liveReady,
 		"pairing_required_count": pairingReq,
@@ -271,6 +302,42 @@ func (s *Server) handlePairRevoke(w http.ResponseWriter, r *http.Request) {
 		"ok":         true,
 		"revoked":    true,
 		"session_id": sess.ID,
+	})
+}
+
+// handlePairTicket mints a short-lived one-time ticket for header-less media and
+// WebSocket URLs. The caller must present a valid Bearer session; the ticket
+// inherits that session's scopes and is consumed by the media/WS auth wrapper.
+func (s *Server) handlePairTicket(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, http.MethodPost)
+		return
+	}
+	sess := sessionFromContext(r.Context())
+	if sess == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"ok":      false,
+			"error":   "unauthorized",
+			"message": "valid Bearer session token required to mint a ticket",
+		})
+		return
+	}
+	ticket, err := s.deps.Pairing.IssueTicket(sess)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"ok":      false,
+			"error":   "ticket_failed",
+			"message": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"ticket":      ticket.Token,
+		"session_id":  ticket.SessionID,
+		"expires_at":  ticket.ExpiresAt.UTC().Format(time.RFC3339),
+		"ttl_seconds": int(time.Until(ticket.ExpiresAt).Seconds() + 0.5),
+		"usage":       "append ?ticket=<ticket> to the /ws/telemetry or /stream/<id>.mjpeg URL; single use",
 	})
 }
 
@@ -434,7 +501,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 
 	if strings.HasSuffix(sub, "/snapshot.jpg") {
 		deviceID := strings.TrimSuffix(sub, "/snapshot.jpg")
-		s.requireAuth("stream:read", func(w http.ResponseWriter, r *http.Request) {
+		s.requireStreamAuth("stream:read", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {
 				writeMethodNotAllowed(w, http.MethodGet)
 				return

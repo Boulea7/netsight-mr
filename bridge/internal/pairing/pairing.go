@@ -27,6 +27,12 @@ var (
 
 const HostReadScope = "host:read"
 
+// DefaultTicketTTL is the lifetime of a one-time media/WS query ticket. Tickets
+// exist only to let endpoints that cannot set Authorization headers (browser
+// <img>/<video> and raw WebSocket URLs) authenticate without putting a
+// long-lived Bearer token in the URL (T13/M10).
+const DefaultTicketTTL = 60 * time.Second
+
 // DefaultScopes lists the scopes granted to paired NetSight MR clients.
 var DefaultScopes = []string{
 	"telemetry:read",
@@ -56,12 +62,23 @@ type ConfirmChallenge struct {
 	HoldMS    int       `json:"hold_ms"`
 }
 
+// Ticket is a short-lived, single-use credential for media/WebSocket URLs that
+// cannot carry an Authorization header. It is never persisted and is consumed on
+// the first successful authentication (T13).
+type Ticket struct {
+	Token        string    `json:"ticket"`
+	SessionToken string    `json:"-"`
+	SessionID    string    `json:"session_id"`
+	ExpiresAt    time.Time `json:"expires_at"`
+}
+
 // Options configures the Pairing Manager.
 type Options struct {
 	FixedCode      string
 	CodeTTL        time.Duration
 	SessionTTL     time.Duration
 	ConfirmTTL     time.Duration
+	TicketTTL      time.Duration
 	MaxFailedTries int
 	FailWindow     time.Duration
 	Now            func() time.Time
@@ -69,7 +86,8 @@ type Options struct {
 }
 
 // Manager issues ephemeral 6-digit pairing codes, loopback auto-pair sessions,
-// persistent scoped Bearer tokens, and Tier-3 confirm tokens (1500ms hold).
+// persistent scoped Bearer tokens, Tier-3 confirm tokens (1500ms hold), and
+// short-lived one-time media/WS tickets.
 type Manager struct {
 	mu             sync.Mutex
 	now            func() time.Time
@@ -80,11 +98,13 @@ type Manager struct {
 	codeTTL        time.Duration
 	sessionTTL     time.Duration
 	confirmTTL     time.Duration
+	ticketTTL      time.Duration
 	maxFailedTries int
 	failWindow     time.Duration
 	failedAttempts []time.Time
 	sessions       map[string]*Session
 	confirms       map[string]*ConfirmChallenge
+	tickets        map[string]*Ticket
 }
 
 // NewManager creates a Pairing Manager and restores any unexpired persisted sessions.
@@ -102,6 +122,9 @@ func NewManager(opts Options) (*Manager, error) {
 	if opts.ConfirmTTL <= 0 {
 		opts.ConfirmTTL = 30 * time.Second
 	}
+	if opts.TicketTTL <= 0 {
+		opts.TicketTTL = DefaultTicketTTL
+	}
 	if opts.MaxFailedTries <= 0 {
 		opts.MaxFailedTries = 12
 	}
@@ -115,10 +138,12 @@ func NewManager(opts Options) (*Manager, error) {
 		codeTTL:        opts.CodeTTL,
 		sessionTTL:     opts.SessionTTL,
 		confirmTTL:     opts.ConfirmTTL,
+		ticketTTL:      opts.TicketTTL,
 		maxFailedTries: opts.MaxFailedTries,
 		failWindow:     opts.FailWindow,
 		sessions:       make(map[string]*Session),
 		confirms:       make(map[string]*ConfirmChallenge),
+		tickets:        make(map[string]*Ticket),
 	}
 
 	if opts.FixedCode != "" {
@@ -368,6 +393,63 @@ func (m *Manager) ConsumeConfirmToken(token, sessionID, deviceID, actionID strin
 	return true
 }
 
+// IssueTicket mints a short-lived single-use ticket bound to the given session.
+// Tickets are intended for WS/MJPEG/snapshot URLs that cannot send an
+// Authorization header; the long-lived Bearer token itself never goes in a URL.
+func (m *Manager) IssueTicket(sess *Session) (*Ticket, error) {
+	if sess == nil {
+		return nil, errors.New("cannot issue ticket for nil session")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pruneTicketsLocked(m.now())
+	tok, err := randomToken("tkt_", 24)
+	if err != nil {
+		return nil, err
+	}
+	t := &Ticket{
+		Token:        tok,
+		SessionToken: sess.Token,
+		SessionID:    sess.ID,
+		ExpiresAt:    m.now().Add(m.ticketTTL),
+	}
+	m.tickets[tok] = t
+	return t, nil
+}
+
+// ConsumeTicket validates and permanently consumes a one-time ticket, returning
+// the bound active session. Expired, unknown, reused, or session-revoked tickets
+// return false.
+func (m *Manager) ConsumeTicket(ticket string) (*Session, bool) {
+	if strings.TrimSpace(ticket) == "" {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tickets[ticket]
+	if !ok {
+		return nil, false
+	}
+	delete(m.tickets, ticket) // single-use: consume regardless of expiry outcome
+	now := m.now()
+	if now.After(t.ExpiresAt) {
+		return nil, false
+	}
+	sess, ok := m.sessions[t.SessionToken]
+	if !ok || now.After(sess.ExpiresAt) {
+		return nil, false
+	}
+	return sess, true
+}
+
+func (m *Manager) pruneTicketsLocked(now time.Time) {
+	for tok, t := range m.tickets {
+		if now.After(t.ExpiresAt) {
+			delete(m.tickets, tok)
+		}
+	}
+}
+
 // IsLoopbackRequest reports whether an HTTP request originates directly from local loopback (127.0.0.1 / ::1).
 func IsLoopbackRequest(r *http.Request) bool {
 	if r == nil {
@@ -412,16 +494,22 @@ func (m *Manager) pruneConfirmsLocked(now time.Time) {
 	}
 }
 
-// ExtractToken retrieves a Bearer session token from Authorization header or ?token= query parameter.
+// ExtractToken retrieves a Bearer session token from the Authorization header only.
+// Long-lived tokens are never accepted from the query string (T13): business
+// APIs reject ?token=, and media/WS endpoints use short-lived one-time tickets
+// via ExtractTicket instead.
 func ExtractToken(r *http.Request) string {
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
 		return strings.TrimSpace(auth[7:])
 	}
-	if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
-		return q
-	}
 	return ""
+}
+
+// ExtractTicket retrieves the short-lived one-time media/WS ticket from the
+// ?ticket= query parameter.
+func ExtractTicket(r *http.Request) string {
+	return strings.TrimSpace(r.URL.Query().Get("ticket"))
 }
 
 func generateSixDigitCode() (string, error) {

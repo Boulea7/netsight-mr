@@ -136,13 +136,17 @@ func TestRepeatedClaimRevokesSameClientIdentity(t *testing.T) {
 	auto1 := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{
 		"client_name": "Auto Device", "platform": "webspatial",
 	})
-	var a1 struct{ Token string `json:"token"` }
+	var a1 struct {
+		Token string `json:"token"`
+	}
 	_ = json.NewDecoder(auto1.Body).Decode(&a1)
 	_ = auto1.Body.Close()
 	auto2 := postJSON(t, h.ts.URL+"/api/v1/pair/auto", "", map[string]any{
 		"client_name": "Auto Device", "platform": "webspatial",
 	})
-	var a2 struct{ Token string `json:"token"` }
+	var a2 struct {
+		Token string `json:"token"`
+	}
 	_ = json.NewDecoder(auto2.Body).Decode(&a2)
 	_ = auto2.Body.Close()
 	if a1.Token == "" || a2.Token == "" || a1.Token == a2.Token {
