@@ -20,6 +20,7 @@ bridge/config.yaml
 /dist/
 /build/
 /tmp/
+/release/
 bridge/netdeck-bridge
 bridge/bin/
 

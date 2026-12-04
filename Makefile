@@ -9,7 +9,9 @@ export ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 
 SPATIAL_LINT ?= $(firstword $(wildcard ../pico-space-pro-kit/tools/spatial-lint/cli.mjs))
 OUT_DIR ?= /tmp/netsight-release
-VERSION ?= v0.2.0
+# Aligned with android/app/build.gradle.kts versionName (versionCode 5) and
+# android/vibelab.yaml version.name after the 0.3.1/0.3.2 diagnostic increments.
+VERSION ?= v0.3.2
 
 .PHONY: help test test-bridge test-web test-android build build-bridge build-web build-android release-artifacts dev lint-spatial audit audit-ip i18n-check asset-audit entry-guard
 
