@@ -22,14 +22,16 @@ import (
 // HostTelemetry exposes 100% real OS-sampled compute, GPU, thermal, audio, and display telemetry.
 // Unavailable sensors serialize truthfully as null (NEVER fabricated via cpu*0.55 or hardcoded strings).
 type HostTelemetry struct {
-	Hostname          string                    `json:"hostname"`
-	Model             string                    `json:"model,omitempty"`
-	OS                string                    `json:"os"`
-	CPUAvailable      bool                      `json:"cpu_available"`
-	CPUPercent        float64                   `json:"cpu_percent"`
-	LoadAvg1m         float64                   `json:"load_avg_1m"`
-	RAMAvailable      bool                      `json:"ram_available"`
-	RAMPercent        float64                   `json:"ram_percent"`
+	Hostname     string `json:"hostname"`
+	Model        string `json:"model,omitempty"`
+	OS           string `json:"os"`
+	CPUAvailable bool   `json:"cpu_available"`
+	// CPUPercent is null when the CPU counter is unavailable; never a fabricated 0 (T15/M2).
+	CPUPercent   *float64 `json:"cpu_percent"`
+	LoadAvg1m    float64  `json:"load_avg_1m"`
+	RAMAvailable bool     `json:"ram_available"`
+	// RAMPercent is null when memory counters are unavailable; never a fabricated 100 (T15/M2).
+	RAMPercent        *float64                  `json:"ram_percent"`
 	RAMUsedGB         float64                   `json:"ram_used_gb"`
 	RAMTotalGB        float64                   `json:"ram_total_gb"`
 	GPUPercent        *float64                  `json:"gpu_percent"`
@@ -130,17 +132,7 @@ func (c *Collector) SampleHost() HostTelemetry {
 	c.mu.Unlock()
 
 	if c.engine != nil {
-		metrics := map[string]any{
-			"cpu_percent": h.CPUPercent,
-			"ram_percent": h.RAMPercent,
-			"ram_used_gb": h.RAMUsedGB,
-		}
-		if h.GPUPercent != nil {
-			metrics["gpu_percent"] = *h.GPUPercent
-		}
-		if h.ThermalC != nil {
-			metrics["thermal_c"] = *h.ThermalC
-		}
+		metrics := hostEngineMetrics(h)
 		state := map[string]any{
 			"active_app":    h.ActiveApp,
 			"active_track":  h.ActiveTrack,
@@ -154,6 +146,33 @@ func (c *Collector) SampleHost() HostTelemetry {
 		c.engine.UpdateDeviceState("local-host", "online", state, metrics)
 	}
 	return h
+}
+
+// hostEngineMetrics maps a sampled host frame into the engine device metrics map.
+// Unavailable CPU/RAM counters are written as explicit null so /api/v1/devices
+// and WS device nodes never carry a confident 0/100 or a stale previous value
+// (UpdateDeviceState merges maps, so an explicit null overwrites the old number).
+func hostEngineMetrics(h HostTelemetry) map[string]any {
+	metrics := map[string]any{
+		"cpu_available": h.CPUAvailable,
+		"ram_available": h.RAMAvailable,
+		"ram_used_gb":   h.RAMUsedGB,
+		"cpu_percent":   nil,
+		"ram_percent":   nil,
+	}
+	if h.CPUPercent != nil {
+		metrics["cpu_percent"] = *h.CPUPercent
+	}
+	if h.RAMPercent != nil {
+		metrics["ram_percent"] = *h.RAMPercent
+	}
+	if h.GPUPercent != nil {
+		metrics["gpu_percent"] = *h.GPUPercent
+	}
+	if h.ThermalC != nil {
+		metrics["thermal_c"] = *h.ThermalC
+	}
+	return metrics
 }
 
 // Snapshot builds a full live telemetry Payload ready for REST or WebSocket delivery.
@@ -200,14 +219,26 @@ func (c *Collector) sampleRealHost(now time.Time, displays []adapters.DisplaySum
 	}()
 	wg.Wait()
 
+	// Unavailable counters serialize as null rather than a confident 0/100 (T15).
+	var cpuPercent *float64
+	if cpuAvail {
+		v := round1(cpuPct)
+		cpuPercent = &v
+	}
+	var ramPercent *float64
+	if ramAvail {
+		v := round1(ramPct)
+		ramPercent = &v
+	}
+
 	return HostTelemetry{
 		Hostname:          c.hostname,
 		Model:             c.hwModel,
 		OS:                fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
-		CPUPercent:        round1(cpuPct),
+		CPUPercent:        cpuPercent,
 		CPUAvailable:      cpuAvail,
 		LoadAvg1m:         round1(load1m),
-		RAMPercent:        round1(ramPct),
+		RAMPercent:        ramPercent,
 		RAMAvailable:      ramAvail,
 		RAMUsedGB:         round1(ramUsedGB),
 		RAMTotalGB:        round1(ramTotalGB),

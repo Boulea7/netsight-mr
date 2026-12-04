@@ -69,27 +69,7 @@ func (*cpuSampler) sample() (cpuPct, load1m float64, available bool) {
 func sampleRealMemory() (totalGB, usedGB, pct float64, available bool) {
 	if runtime.GOOS == "linux" {
 		if raw, err := os.ReadFile("/proc/meminfo"); err == nil {
-			var totalKB, availKB float64
-			var haveAvailable bool
-			for _, line := range strings.Split(string(raw), "\n") {
-				if strings.HasPrefix(line, "MemTotal:") {
-					if f := strings.Fields(line); len(f) >= 2 {
-						totalKB, _ = strconv.ParseFloat(f[1], 64)
-					}
-				} else if strings.HasPrefix(line, "MemAvailable:") {
-					if f := strings.Fields(line); len(f) >= 2 {
-						var err error
-						availKB, err = strconv.ParseFloat(f[1], 64)
-						haveAvailable = err == nil
-					}
-				}
-			}
-			if totalKB > 0 {
-				totalGB = totalKB / (1024 * 1024)
-				usedGB = (totalKB - availKB) / (1024 * 1024)
-				pct = clamp((usedGB/totalGB)*100.0, 0, 100)
-				return totalGB, usedGB, pct, haveAvailable && availKB >= 0 && availKB <= totalKB
-			}
+			return parseLinuxMemInfo(string(raw))
 		}
 	}
 	if runtime.GOOS == "darwin" {
