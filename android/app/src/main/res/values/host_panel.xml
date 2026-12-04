@@ -43,6 +43,10 @@
     <string name="panel_history_scope">The latest 12 records from this connection, newest first.</string>
     <string name="panel_back_live">Back to status</string>
     <string name="panel_received">Time</string>
+    <string name="panel_col_time">Time</string>
+    <string name="panel_col_cpu">CPU</string>
+    <string name="panel_col_ram">Memory</string>
+    <string name="panel_col_gpu">GPU</string>
     <string name="panel_missed">No sample received</string>
     <string name="panel_channel_checking">Checking the channel to the computer…</string>
     <string name="panel_channel_ready">Channel to the computer is ready · one-tap pairing available</string>

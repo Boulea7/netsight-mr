@@ -4,9 +4,14 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.res.Resources
-import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,7 +45,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -74,12 +83,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-internal val Ink = Color(0xFF202522)
-private val Secondary = Color(0xFF545A57)
-private val Separator = Color(0xFFD5DAD6)
-private val Field = Color(0xFFF0F2F0)
-private val Tint = Color(0xFF39705A)
-private val ContentSurface = Color(0xFFFCFDFB)
+internal val Ink = PanelTokens.ink
+private val Secondary = PanelTokens.secondary
+private val Separator = PanelTokens.separator
+private val Field = PanelTokens.field
+private val Tint = PanelTokens.tint
+private val ContentSurface = PanelTokens.surface
 private val WindowShape = RoundedCornerShape(28.dp)
 
 private enum class ChannelUiState { Idle, Checking, Ready, Missing }
@@ -135,6 +144,7 @@ fun ComputerPanel() {
     var lastNetworkCheck by remember { mutableStateOf<CompletedCheck?>(null) }
     var channelState by remember { mutableStateOf(ChannelUiState.Idle) }
     var showHelp by remember { mutableStateOf(false) }
+    var ctaProbing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(session, reload) {
@@ -239,10 +249,13 @@ fun ComputerPanel() {
     // The main local CTA re-runs the short health probe (bounded ~2s) and only proceeds to 1-tap
     // auto-pair when the channel answers; otherwise it reveals the three copyable tunnel paths.
     fun connectLocalWithProbe() {
-        if (pairing) return
+        if (pairing || ctaProbing) return
         scope.launch {
+            ctaProbing = true
             channelState = ChannelUiState.Checking
-            when (monitor.probeChannel(NetDeckBridgeClient.DEFAULT_LOOPBACK_URL)) {
+            val probe = monitor.probeChannel(NetDeckBridgeClient.DEFAULT_LOOPBACK_URL)
+            ctaProbing = false
+            when (probe) {
                 ChannelProbeResult.Reachable -> {
                     channelState = ChannelUiState.Ready
                     connect()
@@ -298,6 +311,7 @@ fun ComputerPanel() {
             if (screen != PanelPage.Settings) {
                 PanelButton(res.getString(R.string.panel_settings), enabled = !pairing && !forgetting, icon = R.drawable.panel_settings_2) {
                     code = ""
+                    pairingError = null
                     changeFormOpen = false
                     settingsReturn = screen
                     page = PanelPage.Settings
@@ -339,7 +353,7 @@ fun ComputerPanel() {
                         if (showHelp || channelState == ChannelUiState.Missing) {
                             ChannelHelpCard(res)
                         }
-                        val ctaBusy = pairing || channelState == ChannelUiState.Checking
+                        val ctaBusy = pairing || ctaProbing
                         PanelButton(
                             res.getString(when {
                                 ctaBusy -> R.string.panel_loading
@@ -348,6 +362,7 @@ fun ComputerPanel() {
                             }),
                             primary = true,
                             enabled = !ctaBusy && (!manual || (address.isNotBlank() && code.length == 6)),
+                            indeterminate = ctaBusy,
                             onClick = { if (manual) connect() else connectLocalWithProbe() },
                         )
                         PanelButton(res.getString(if (manual) R.string.panel_tunnel else R.string.panel_other), enabled = !pairing) {
@@ -413,7 +428,7 @@ fun ComputerPanel() {
                     )
                     PanelPage.Settings -> {
                         Title(res.getString(R.string.panel_settings))
-                        session?.let { Detail(Uri.parse(it.baseUrl).host.orEmpty()) }
+                        session?.let { Detail(hostPortDisplay(it.baseUrl)) }
                         TransparencyPreference(
                             label = res.getString(R.string.panel_reduce_transparency),
                             enabled = !systemSolid, checked = solid,
@@ -504,10 +519,10 @@ private fun ComputerIdentity(title: String, model: String, subtitle: String) {
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-        Box(Modifier.size(76.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFFE7EFE8)),
+        Box(Modifier.size(76.dp).clip(RoundedCornerShape(20.dp)).background(PanelTokens.surfaceTint),
             contentAlignment = Alignment.Center) {
             Image(painterResource(icon), contentDescription = null, modifier = Modifier.size(43.dp),
-                colorFilter = ColorFilter.tint(Color(0xFF32523E)))
+                colorFilter = ColorFilter.tint(Tint))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Title(title)
@@ -521,9 +536,9 @@ private fun ChannelStatus(state: ChannelUiState, res: Resources) {
     if (state == ChannelUiState.Idle) return
     val alert = state == ChannelUiState.Missing
     val dot = when (state) {
-        ChannelUiState.Checking -> Color(0xFF9A7B2E)
+        ChannelUiState.Checking -> PanelTokens.warningDot
         ChannelUiState.Ready -> Tint
-        ChannelUiState.Missing -> Color(0xFF863C21)
+        ChannelUiState.Missing -> PanelTokens.alert
         ChannelUiState.Idle -> Secondary
     }
     val label = when (state) {
@@ -535,8 +550,8 @@ private fun ChannelStatus(state: ChannelUiState, res: Resources) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
-        Text(res.getString(label), color = if (alert) Color(0xFF863C21) else Secondary,
-            fontSize = 16.sp, lineHeight = 22.sp)
+        Text(res.getString(label), color = if (alert) PanelTokens.alert else Secondary,
+            fontSize = PanelTokens.BODY_SIZE.sp, lineHeight = PanelTokens.BODY_LINE.sp)
     }
 }
 
@@ -548,13 +563,13 @@ private fun ChannelStatus(state: ChannelUiState, res: Resources) {
 private fun ChannelHelpCard(res: Resources) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFFF1F5F1))
+            .background(PanelTokens.surfaceTint)
             .border(1.dp, Separator, RoundedCornerShape(16.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(res.getString(R.string.panel_help_intro), color = Ink, fontSize = 15.sp,
-            lineHeight = 21.sp, fontWeight = FontWeight.Medium)
+        Text(res.getString(R.string.panel_help_intro), color = Ink,
+            fontSize = PanelTokens.LABEL_SIZE.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
         listOf(
             R.string.panel_help_tunnel_label to R.string.panel_help_tunnel_cmd,
             R.string.panel_help_adb_label to R.string.panel_help_adb_cmd,
@@ -597,7 +612,8 @@ private fun Metrics(host: ComputerReadings, res: Resources, locale: Locale, onHi
     )
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(res.getString(R.string.panel_overview), color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
+        Text(res.getString(R.string.panel_overview), color = Ink, fontWeight = FontWeight.SemiBold,
+            fontSize = PanelTokens.SECTION_SIZE.sp)
         PanelButton(res.getString(R.string.panel_history), onClick = onHistory)
     }
     Divider()
@@ -635,31 +651,42 @@ private fun SampleHistory(history: List<HostSample>, res: Resources, locale: Loc
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth()) {
-            listOf(res.getString(R.string.panel_received), "CPU", res.getString(R.string.panel_ram), "GPU")
-                .forEachIndexed { index, label ->
-                    Text(label, modifier = Modifier.weight(if (index == 0) 1.3f else 1f), color = Secondary, fontSize = 15.sp)
-                }
+            listOf(
+                R.string.panel_col_time,
+                R.string.panel_col_cpu,
+                R.string.panel_col_ram,
+                R.string.panel_col_gpu,
+            ).forEachIndexed { index, labelRes ->
+                Text(res.getString(labelRes),
+                    modifier = Modifier.weight(if (index == 0) 1.3f else 1f),
+                    color = Secondary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
         }
         Divider()
         history.forEach { sample ->
             val data = sample.readings
-            Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            Row(Modifier.fillMaxWidth().heightIn(min = PanelTokens.HISTORY_ROW_MIN_HEIGHT_DP.dp)
+                .semantics(mergeDescendants = true) {},
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(clock.format(Date(sample.receivedAt)), modifier = Modifier.weight(1.3f), color = Ink, fontSize = 18.sp)
+                Text(clock.format(Date(sample.receivedAt)),
+                    modifier = Modifier.weight(1.3f), color = Ink,
+                    fontSize = PanelTokens.HISTORY_TIME_SIZE.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"))
                 if (data == null) {
-                    Text(res.getString(R.string.panel_missed), modifier = Modifier.weight(3f), color = Secondary, fontSize = 16.sp)
+                    Text(res.getString(R.string.panel_missed), modifier = Modifier.weight(3f),
+                        color = Secondary, fontSize = PanelTokens.HISTORY_VALUE_SIZE.sp)
                 } else {
                     val values = listOf(data.cpu, data.memory, data.gpu.takeUnless { data.gpuAvailable == false })
                     values.forEach { value ->
                         val measured = value.measuredPercent()
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(measured?.let { percent.format(it / 100f) } ?: res.getString(R.string.panel_unavailable),
-                                color = if (measured == null) Secondary else Ink, fontSize = if (measured == null) 16.sp else 18.sp)
+                                color = if (measured == null) Secondary else Ink,
+                                fontSize = PanelTokens.HISTORY_VALUE_SIZE.sp,
+                                fontWeight = if (measured == null) FontWeight.Normal else FontWeight.Medium,
+                                style = TextStyle(fontFeatureSettings = "tnum"))
                             if (measured != null) {
-                                Canvas(Modifier.width(48.dp).height(3.dp)) {
-                                    drawRect(Separator)
-                                    drawRect(Tint, size = Size(size.width * measured / 100f, size.height))
-                                }
+                                PanelProgressBar(measured / 100f, Modifier.width(56.dp).height(4.dp))
                             }
                         }
                     }
@@ -678,38 +705,35 @@ private fun Meter(metric: HostMetric, res: Resources, locale: Locale, modifier: 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Image(painterResource(metric.icon), contentDescription = null, modifier = Modifier.size(19.dp),
                 colorFilter = ColorFilter.tint(Secondary))
-            Text(res.getString(metric.label), color = Secondary, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Text(res.getString(metric.label), color = Secondary,
+                fontSize = PanelTokens.METRIC_LABEL_SIZE.sp, fontWeight = FontWeight.Medium)
         }
         Box(Modifier.heightIn(min = 43.dp), contentAlignment = Alignment.CenterStart) {
             Text(measured?.let { formatter.format(it / 100.0) } ?: res.getString(R.string.panel_unavailable),
-                color = if (measured == null) Secondary else Ink, fontSize = if (measured == null) 17.sp else 34.sp,
-                fontWeight = if (measured == null) FontWeight.Normal else FontWeight.Medium, maxLines = 1,
+                color = if (measured == null) Secondary else Ink,
+                fontSize = if (measured == null) PanelTokens.BODY_SIZE.sp else PanelTokens.METRIC_VALUE_SIZE.sp,
+                fontWeight = if (measured == null) FontWeight.Normal else FontWeight.SemiBold, maxLines = 1,
                 style = TextStyle(fontFeatureSettings = "tnum"))
         }
         if (measured != null) {
-            Canvas(Modifier.fillMaxWidth().height(6.dp)) {
-                val segments = 16
-                val gap = 2.dp.toPx()
-                val width = (size.width - gap * (segments - 1)) / segments
-                if (width > 0) repeat(segments) { index ->
-                    val start = Offset(index * (width + gap), 0f)
-                    drawRoundRect(Separator, start, Size(width, size.height), CornerRadius(1.dp.toPx()))
-                    val portion = (measured / 100f * segments - index).coerceIn(0f, 1f)
-                    if (portion > 0f) drawRoundRect(Tint, start, Size(width * portion, size.height), CornerRadius(1.dp.toPx()))
-                }
-            }
+            PanelProgressBar(measured / 100f, Modifier.fillMaxWidth().height(6.dp))
         }
-        metric.detail?.let { Text(it, color = Secondary, fontSize = 15.sp, lineHeight = 21.sp) }
+        metric.detail?.let { Text(it, color = Secondary, fontSize = PanelTokens.LABEL_SIZE.sp, lineHeight = 21.sp) }
     }
 }
 
 @Composable
 internal fun Title(label: String) = Text(label, color = Ink, fontWeight = FontWeight.SemiBold,
-    fontSize = 34.sp, lineHeight = 42.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    fontSize = PanelTokens.TITLE_SIZE.sp, lineHeight = PanelTokens.TITLE_LINE.sp,
+    maxLines = 2, overflow = TextOverflow.Ellipsis)
 
 @Composable
-internal fun Detail(label: String, alert: Boolean = false) = Text(label, fontSize = 18.sp, lineHeight = 26.sp,
-    color = if (alert) Color(0xFF863C21) else Secondary)
+internal fun Detail(label: String, alert: Boolean = false) = Text(label,
+    fontSize = PanelTokens.BODY_SIZE.sp, lineHeight = PanelTokens.BODY_LINE.sp,
+    color = if (alert) PanelTokens.alert else Secondary,
+    modifier = if (alert) {
+        Modifier.semantics { liveRegion = LiveRegionMode.Assertive }
+    } else Modifier)
 
 @Composable
 internal fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(Separator))
@@ -718,16 +742,21 @@ internal fun Divider() = Spacer(Modifier.fillMaxWidth().height(1.dp).background(
 private fun PanelField(label: String, value: String, secret: Boolean = false, enabled: Boolean, onChange: (String) -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, fontSize = 17.sp, color = Ink, fontWeight = FontWeight.Medium)
+        Text(label, fontSize = PanelTokens.LABEL_SIZE.sp, color = Ink, fontWeight = FontWeight.Medium)
         BasicTextField(
             value = value, onValueChange = onChange, singleLine = true, enabled = enabled,
-            textStyle = TextStyle(fontSize = 20.sp, color = Ink),
+            textStyle = TextStyle(fontSize = 18.sp, color = Ink),
             keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.NumberPassword else KeyboardType.Uri),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             cursorBrush = SolidColor(Ink), modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.semantics { contentDescription = label },
             decorationBox = { inner ->
                 Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(14.dp))
-                    .background(Field).border(if (focused) 2.dp else 0.dp, if (focused) Tint else Color.Transparent, RoundedCornerShape(14.dp))
+                    .background(Field)
+                    .border(
+                        if (focused) 2.dp else 1.dp,
+                        if (focused) Tint else PanelTokens.fieldBorder,
+                        RoundedCornerShape(14.dp),
+                    )
                     .padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) { inner() }
             },
         )
@@ -735,7 +764,14 @@ private fun PanelField(label: String, value: String, secret: Boolean = false, en
 }
 
 @Composable
-internal fun PanelButton(label: String, primary: Boolean = false, enabled: Boolean = true, icon: Int? = null, onClick: () -> Unit) {
+internal fun PanelButton(
+    label: String,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    icon: Int? = null,
+    indeterminate: Boolean = false,
+    onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(24.dp)
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
@@ -743,13 +779,12 @@ internal fun PanelButton(label: String, primary: Boolean = false, enabled: Boole
     val pressed by interactions.collectIsPressedAsState()
     val background = when {
         !enabled -> Field
-        primary && pressed -> Color(0xFF264738)
-        primary && hovered -> Color(0xFF456B53)
-        primary -> Color(0xFF355A45)
-        pressed -> Color(0xFFD6E4D7)
-        hovered -> Color(0x86FFFFFF)
-        focused -> Field
-        else -> Color.Transparent
+        primary && pressed -> PanelTokens.tintPressed
+        primary && hovered -> PanelTokens.tintHover
+        primary -> Tint
+        pressed -> PanelTokens.ghostPressed
+        hovered -> PanelTokens.ghostHover
+        else -> PanelTokens.ghost
     }
     Box(Modifier.heightIn(min = 60.dp).clip(shape)
         .background(background)
@@ -758,8 +793,44 @@ internal fun PanelButton(label: String, primary: Boolean = false, enabled: Boole
         .padding(horizontal = if (primary) 26.dp else 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (icon != null) Image(painterResource(icon), null, Modifier.size(19.dp), colorFilter = ColorFilter.tint(Ink))
-            Text(label, color = when { !enabled -> Secondary; primary -> Color.White; else -> Ink },
-                fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            if (indeterminate) PanelBusyIndicator()
+            Text(label, color = when { !enabled -> Secondary; primary -> PanelTokens.onTint; else -> Ink },
+                fontSize = PanelTokens.BUTTON_SIZE.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+/** Thin indeterminate moving segment used inside busy primary actions (T20). */
+@Composable
+private fun PanelBusyIndicator(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "panel-busy")
+    val offset by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+        label = "panel-busy-offset",
+    )
+    Canvas(modifier.width(44.dp).height(4.dp)) {
+        drawRoundRect(Separator, cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()))
+        val segment = size.width * 0.38f
+        val x = (offset * 0.5f + 0.5f) * (size.width - segment)
+        drawRoundRect(Tint, topLeft = Offset(x, 0f), size = Size(segment, size.height),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()))
+    }
+}
+
+/** Continuous thin track progress with progress-bar semantics, shared by meters and history rows. */
+@Composable
+internal fun PanelProgressBar(progress: Float, modifier: Modifier = Modifier) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Canvas(modifier.semantics {
+        progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+    }) {
+        val radius = size.height / 2f
+        drawRoundRect(Separator, cornerRadius = CornerRadius(radius, radius))
+        if (clamped > 0f) {
+            drawRoundRect(Tint, size = Size(size.width * clamped, size.height),
+                cornerRadius = CornerRadius(radius, radius))
         }
     }
 }

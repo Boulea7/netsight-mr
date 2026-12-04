@@ -43,6 +43,10 @@
     <string name="panel_history_scope">保留本次连接最近 12 次记录，最新的在上方。</string>
     <string name="panel_back_live">返回系统状态</string>
     <string name="panel_received">读取时间</string>
+    <string name="panel_col_time">时间</string>
+    <string name="panel_col_cpu">CPU</string>
+    <string name="panel_col_ram">内存</string>
+    <string name="panel_col_gpu">GPU</string>
     <string name="panel_missed">未收到采样</string>
     <string name="panel_channel_checking">正在检测到头显到电脑的通道…</string>
     <string name="panel_channel_ready">已检测到电脑通道 · 可一键配对</string>
